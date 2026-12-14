@@ -130,6 +130,35 @@ function makeCamera(w, h) {
   r = unit(r);
   cam = { eye, r, u: cross(r, f), f, focal: .5 * h / Math.tan(fov * Math.PI / 360), cx: w / 2, cy: h / 2 };
 }
+// the camera's right, up and forward for a given orbit angle
+function axes(yaw, pitch) {
+  const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
+  return [[cy, 0, -sy], [-sy * sp, cp, -cy * sp], [-sy * cp, -sp, -cy * cp]];
+}
+// leaving the show camera: carry its pose over, so the first turn, pan or zoom does not jump
+function adoptCam() {
+  if (view.mode !== "cam") return;
+  const c = show.camera(app.t), at = c.slice(3, 6), d = sub(c.slice(0, 3), at), far = Math.hypot(...d);
+  view.mode = "orbit";
+  if (!(far > .01)) return;
+  view.pivot = at;
+  view.yaw = Math.atan2(d[0], d[2]); view.pitch = Math.asin(clamp(d[1] / far, -1, 1));
+  view.dist = clamp(far * Math.tan((c[6] || 40) * Math.PI / 360) / Math.tan(view.fov * Math.PI / 360), 1.5, 120);
+}
+// what a turn goes round: the middle of the selection, or with nothing selected the look-at point
+function orbitCentre() {
+  const found = ui.sel.map(itemPos).filter(Boolean);
+  return found.length ? mul(found.reduce(add, [0, 0, 0]), 1 / found.length) : null;
+}
+// turning about a point swings camera and look-at together, so the point stays where it is on screen
+function rotateView(dyaw, dpitch, about) {
+  adoptCam();
+  const before = about && axes(view.yaw, view.pitch), off = about && sub(view.pivot, about);
+  const local = about && before.map((a) => dot(off, a));
+  view.yaw += dyaw;
+  view.pitch = clamp(view.pitch + dpitch, Math.min(-.2, view.pitch), Math.max(1.54, view.pitch));
+  if (about) view.pivot = axes(view.yaw, view.pitch).reduce((p, a, i) => add(p, mul(a, local[i])), about);
+}
 const toView = (p) => { const d = sub(p, cam.eye); return [dot(d, cam.r), dot(d, cam.u), dot(d, cam.f)]; };
 const toScreen = (v) => [cam.cx + v[0] * cam.focal / v[2], cam.cy - v[1] * cam.focal / v[2]];
 const project = (p) => { const v = toView(p); return v[2] < .1 ? null : toScreen(v); };
@@ -367,6 +396,11 @@ function drawScene() {
     tag(g, lx, box[1] + 2, text, c, true);
   }
   drawMarks(g);
+  const turning = ui.drag && (ui.drag.kind === "orbit" || ui.drag.what === "rotate");
+  if (turning) {                                      // show what the view is going round
+    const p = project(ui.drag.about || view.pivot);
+    if (p) { ring(g, p, 7, "#ffffff", 1.5); disc(g, p, 2, "#ffffff"); }
+  }
   if (phone.matches) {
     const bar = show.bar(app.t), sec = show.sections.find((x) => x.bar0 <= bar && bar < x.bar1);
     tag(g, 10, 8, `${show.title}  bar ${Math.floor(bar)}${sec ? "  " + sec.name : ""}`, "#d8dbe2");
@@ -436,7 +470,7 @@ scene.addEventListener("contextmenu", (e) => e.preventDefault());
 const fingers = new Map();
 const pinchNow = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), a: Math.atan2(b[1] - a[1], b[0] - a[0]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
 const turn = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));       // shortest way round
-function orbitBy(dx, dy) { view.mode = "orbit"; view.yaw -= dx * .006; view.pitch = clamp(view.pitch + dy * .005, -.2, 1.54); }
+function orbitBy(dx, dy, about) { rotateView(-dx * .006, dy * .005, about); }
 // Two fingers: moving towards or away from each other zooms; twisting or sliding them rotates.
 // Which one is decided once, early in the gesture, so a pinch does not also spin the view.
 function twoFingers(d) {
@@ -446,9 +480,10 @@ function twoFingers(d) {
     const swing = Math.abs(turn(d.start.a, now.a)) * d.start.d / 2;
     if (Math.max(spread, slide, swing) < 12) return;
     d.what = spread > 1.2 * (slide + swing) ? "zoom" : "rotate";
+    if (d.what === "rotate") d.about = orbitCentre();
   }
-  if (d.what === "zoom") { view.mode = "orbit"; view.dist = clamp(view.dist * d.d / Math.max(1, now.d), 1.5, 120); }
-  else { orbitBy(now.x - d.x, now.y - d.y); view.yaw += turn(d.a, now.a); }
+  if (d.what === "zoom") { adoptCam(); view.dist = clamp(view.dist * d.d / Math.max(1, now.d), 1.5, 120); }
+  else { orbitBy(now.x - d.x, now.y - d.y, d.about); rotateView(turn(d.a, now.a), 0, d.about); }
   Object.assign(d, now);
 }
 // a tap picks after a short wait, so that the first half of "double tap and drag" leaves the selection alone
@@ -463,7 +498,7 @@ function secondTap(x, y) {
   clearTimeout(tapped.timer); tapped = null;
   return true;
 }
-function panBy(dx, dy) { view.mode = "orbit"; view.pivot = sub(view.pivot, mul(sub(mul(cam.r, dx), mul(cam.u, dy)), view.dist / cam.focal)); }
+function panBy(dx, dy) { adoptCam(); view.pivot = sub(view.pivot, mul(sub(mul(cam.r, dx), mul(cam.u, dy)), view.dist / cam.focal)); }
 scene.addEventListener("pointerdown", (e) => {
   if (!show) return;
   e.preventDefault();
@@ -481,7 +516,7 @@ scene.addEventListener("pointerdown", (e) => {
       ui.drag = { kind: "pinch", start: now, what: "", ...now }; dirty(); return;
     }
     if (secondTap(x, y)) {
-      ui.drag = { kind: "orbit", x0: x, y0: y, x, y, id: e.pointerId, touch, far: 0, second: true };
+      ui.drag = { kind: "orbit", about: orbitCentre(), x0: x, y0: y, x, y, id: e.pointerId, touch, far: 0, second: true };
       dirty(); return;
     }
   }
@@ -505,7 +540,7 @@ scene.addEventListener("pointerdown", (e) => {
       return;
     }
   }
-  ui.drag = { kind, axis, x0: x, y0: y, x, y, id: e.pointerId, touch, far: 0 };
+  ui.drag = { kind, axis, about: kind === "orbit" ? orbitCentre() : null, x0: x, y0: y, x, y, id: e.pointerId, touch, far: 0 };
   dirty();
 });
 scene.addEventListener("pointermove", (e) => {
@@ -520,7 +555,7 @@ scene.addEventListener("pointermove", (e) => {
   d.x = x; d.y = y;
   d.far = Math.max(d.far, Math.hypot(x - d.x0, y - d.y0));
   if (d.kind === "orbit") {
-    orbitBy(dx, dy);
+    orbitBy(dx, dy, d.about);
   } else if (d.kind === "pan") {
     panBy(dx, dy);
   } else if (d.kind === "free" && ui.target) {
@@ -554,7 +589,8 @@ scene.addEventListener("pointercancel", endDrag);
 scene.addEventListener("wheel", (e) => {
   e.preventDefault();
   const notches = -e.deltaY * (e.deltaMode === 1 ? 33 : 1) / (e.ctrlKey ? 20 : 100);   // ctrlKey: a trackpad pinch
-  view.mode = "orbit"; view.dist = clamp(view.dist * .88 ** notches, 1.5, 120); dirty();
+  if (show) adoptCam();
+  view.dist = clamp(view.dist * .88 ** notches, 1.5, 120); dirty();
 }, { passive: false });
 // Safari on a Mac reports a trackpad pinch as gesture events, and would zoom the page
 let pinchFrom = 14;
