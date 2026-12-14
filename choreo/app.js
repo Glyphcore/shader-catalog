@@ -434,7 +434,35 @@ function drawGizmo(g) {
 const at = (e) => { const r = scene.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 scene.addEventListener("contextmenu", (e) => e.preventDefault());
 const fingers = new Map();
-const pinchNow = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
+const pinchNow = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), a: Math.atan2(b[1] - a[1], b[0] - a[0]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
+const turn = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));       // shortest way round
+function orbitBy(dx, dy) { view.mode = "orbit"; view.yaw -= dx * .006; view.pitch = clamp(view.pitch + dy * .005, -.2, 1.54); }
+// Two fingers: moving towards or away from each other zooms; twisting or sliding them rotates.
+// Which one is decided once, early in the gesture, so a pinch does not also spin the view.
+function twoFingers(d) {
+  const now = pinchNow();
+  if (!d.what) {
+    const spread = Math.abs(now.d - d.start.d), slide = Math.hypot(now.x - d.start.x, now.y - d.start.y);
+    const swing = Math.abs(turn(d.start.a, now.a)) * d.start.d / 2;
+    if (Math.max(spread, slide, swing) < 12) return;
+    d.what = spread > 1.2 * (slide + swing) ? "zoom" : "rotate";
+  }
+  if (d.what === "zoom") { view.mode = "orbit"; view.dist = clamp(view.dist * d.d / Math.max(1, now.d), 1.5, 120); }
+  else { orbitBy(now.x - d.x, now.y - d.y); view.yaw += turn(d.a, now.a); }
+  Object.assign(d, now);
+}
+// a tap picks after a short wait, so that the first half of "double tap and drag" leaves the selection alone
+let tapped = null;
+function tap(x, y) {
+  if (tapped) tapped.run();
+  const run = () => { clearTimeout(tapped.timer); tapped = null; stop(); releaseBox(x, y, x, y, false, false, 24); dirty(); };
+  tapped = { x, y, at: performance.now(), run, timer: setTimeout(run, 300) };
+}
+function secondTap(x, y) {
+  if (!tapped || performance.now() - tapped.at > 300 || Math.hypot(x - tapped.x, y - tapped.y) > 40) return false;
+  clearTimeout(tapped.timer); tapped = null;
+  return true;
+}
 function panBy(dx, dy) { view.mode = "orbit"; view.pivot = sub(view.pivot, mul(sub(mul(cam.r, dx), mul(cam.u, dy)), view.dist / cam.focal)); }
 scene.addEventListener("pointerdown", (e) => {
   if (!show) return;
@@ -445,17 +473,28 @@ scene.addEventListener("pointerdown", (e) => {
   if (touch) {
     document.body.dataset.sheet = document.body.dataset.sheet === "lanes" ? "lanes" : "";
     fingers.set(e.pointerId, [x, y]);
-    if (fingers.size >= 2) { ui.drag = { kind: "pinch", ...pinchNow() }; dirty(); return; }
+    if (fingers.size >= 2) {
+      const d = ui.drag;
+      if (d && (d.kind === "free" || d.kind === "axis") && d.far >= 8) { moved(); panels(); }
+      if (tapped) { clearTimeout(tapped.timer); tapped = null; }
+      const now = pinchNow();
+      ui.drag = { kind: "pinch", start: now, what: "", ...now }; dirty(); return;
+    }
+    if (secondTap(x, y)) {
+      ui.drag = { kind: "orbit", x0: x, y0: y, x, y, id: e.pointerId, touch, far: 0, second: true };
+      dirty(); return;
+    }
   }
   let kind = e.button === 1 ? "pan" : e.button === 2 ? (e.shiftKey ? "pan" : "orbit")
     : e.altKey ? "orbit" : ui.dragMode === "select" ? "box" : ui.dragMode;
   const reach = touch ? 24 : 11;
   let axis = null;
   if (e.button === 0) {
-    stop();
+    if (!touch) stop();                               // moving the view by touch leaves the show playing
     const hit = ui.handles.find(([p]) => Math.hypot(p[0] - x, p[1] - y) < reach);
-    if (hit && ui.target) { kind = hit[1] < 0 ? "free" : "axis"; axis = hit[1]; }
+    if (hit && ui.target) { stop(); kind = hit[1] < 0 ? "free" : "axis"; axis = hit[1]; }
     else if (ui.placing) {
+      stop();
       const d = add(add(mul(cam.f, cam.focal), mul(cam.r, x - cam.cx)), mul(cam.u, cam.cy - y));
       if (d[1] < -1e-3) {
         const p = add(cam.eye, mul(d, -cam.eye[1] / d[1])), n = M.nextId(doc.points);
@@ -474,17 +513,14 @@ scene.addEventListener("pointermove", (e) => {
   if (fingers.has(e.pointerId)) fingers.set(e.pointerId, at(e));
   if (d && d.kind === "pinch") {
     if (fingers.size < 2) return;
-    const now = pinchNow();
-    view.mode = "orbit"; view.dist = clamp(view.dist * d.d / Math.max(1, now.d), 1.5, 120);
-    panBy(now.x - d.x, now.y - d.y);
-    Object.assign(d, now); dirty(); return;
+    twoFingers(d); dirty(); return;
   }
   if (!d || d.id !== e.pointerId) return;
   const [x, y] = at(e), dx = x - d.x, dy = y - d.y;
   d.x = x; d.y = y;
   d.far = Math.max(d.far, Math.hypot(x - d.x0, y - d.y0));
   if (d.kind === "orbit") {
-    view.mode = "orbit"; view.yaw -= dx * .006; view.pitch = clamp(view.pitch + dy * .005, -.2, 1.54);
+    orbitBy(dx, dy);
   } else if (d.kind === "pan") {
     panBy(dx, dy);
   } else if (d.kind === "free" && ui.target) {
@@ -508,7 +544,7 @@ function endDrag(e) {
   ui.drag = null;
   if (e.type !== "pointercancel") {
     if (d.kind === "free" || d.kind === "axis") { moved(); panels(); }
-    else if (d.touch && d.far < 8) releaseBox(d.x, d.y, d.x, d.y, false, false, 24);   // a tap picks
+    else if (d.touch && d.far < 8) { if (d.second) { stop(); releaseBox(d.x, d.y, d.x, d.y, false, false, 24); } else tap(d.x, d.y); }
     else if (d.kind === "box") releaseBox(d.x0, d.y0, d.x, d.y, e.shiftKey, e.ctrlKey || e.metaKey);
   }
   dirty();
@@ -523,7 +559,7 @@ scene.addEventListener("wheel", (e) => {
 // Safari on a Mac reports a trackpad pinch as gesture events, and would zoom the page
 let pinchFrom = 14;
 scene.addEventListener("gesturestart", (e) => { e.preventDefault(); pinchFrom = view.dist; });
-scene.addEventListener("gesturechange", (e) => { e.preventDefault(); view.mode = "orbit"; view.dist = clamp(pinchFrom / e.scale, 1.5, 120); dirty(); });
+scene.addEventListener("gesturechange", (e) => { e.preventDefault(); if (fingers.size) return; view.mode = "orbit"; view.dist = clamp(pinchFrom / e.scale, 1.5, 120); dirty(); });
 addEventListener("keydown", (e) => {
   if (!show || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && e.target.type !== "range" && e.target.type !== "checkbox") return;
   if (e.code === "Space") { e.preventDefault(); app.playing ? stop() : play(); }
@@ -570,10 +606,10 @@ function placeFileBar() { if (phone.matches) $("right").insertBefore(fileBar, $(
 function setMode(mode) {
   ui.dragMode = mode;
   for (const x of document.querySelectorAll("[data-mode]")) x.classList.toggle("on", x.dataset.mode === mode);
-  $("touchmode").textContent = "drag: " + { select: "select", orbit: "turn", pan: "move" }[mode];
+  $("touchmode").textContent = "drag: " + { select: "select", orbit: "rotate", pan: "move" }[mode];
   $("touchmode").classList.toggle("on", mode === "select");
 }
-$("touchmode").onclick = () => setMode(ui.dragMode === "orbit" ? "select" : "orbit");
+$("touchmode").onclick = () => setMode(ui.dragMode === "pan" ? "select" : "pan");
 
 // ---------------------------------------------------------------- your files (kept in IndexedDB)
 let files = [];                                        // {key, name, type, blob, duration, url}
@@ -943,7 +979,8 @@ addEventListener("resize", dirty);
 new ResizeObserver(dirty).observe(scene);
 placeFileBar();
 phone.addEventListener("change", () => { document.body.dataset.sheet = ""; placeFileBar(); if (show) frameStage(); dirty(); });
-if (phone.matches) { setMode("orbit"); $("callouts").checked = false; }
+if (phone.matches || matchMedia("(pointer: coarse)").matches) setMode("pan");
+if (phone.matches) $("callouts").checked = false;
 // iPhone file pickers grey out unfamiliar endings such as .toon, so let them offer any file
 if (matchMedia("(pointer: coarse)").matches) $("picker").removeAttribute("accept");
 

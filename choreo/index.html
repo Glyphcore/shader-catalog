@@ -13,7 +13,8 @@
   #left { border-right-width: 1px; }
   #right { border-left-width: 1px; }
   main { position: relative; min-width: 0; }
-  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none;
+           user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   footer { grid-column: 1 / -1; border-top: 1px solid #252a35; display: flex; flex-direction: column; min-height: 0; }
   #transport { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 10px; }
   #lanesbox { flex: 1; overflow-y: auto; overflow-x: hidden; min-height: 0; }
@@ -87,7 +88,7 @@
   </div>
   <div class="row">left drag: <button data-mode="select" class="on">select</button><button data-mode="orbit">orbit</button><button data-mode="pan">pan</button></div>
   <label><input id="callouts" type="checkbox" checked>callouts</label>
-  <div class="dim touch">One finger turns, two fingers zoom and move. Tap to pick. Switch "drag" to select to box several.</div>
+  <div class="dim touch">One finger moves the view. Double tap and drag to rotate. Two fingers: pinch to zoom, twist or slide to rotate. Tap to pick. Switch "drag" to select to box several.</div>
   <div class="dim mouse">Right drag or Option-drag: orbit. Middle or Shift + right drag: pan. Wheel or pinch: zoom.
     Box: Shift adds, Ctrl or Cmd takes fixtures. Esc clears.</div>
   <h3>Performers <span class="dim">(tick shows, name chooses)</span></h3>
@@ -139,7 +140,7 @@
     <button data-sheet="left">show &amp; files</button>
     <button data-sheet="right">notes &amp; marks</button>
     <button data-sheet="lanes">timeline</button>
-    <button id="touchmode">drag: turn</button>
+    <button id="touchmode">drag: move</button>
   </nav>
 </footer>
 <script type="module" src="app.js"></script>
