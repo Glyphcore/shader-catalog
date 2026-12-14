@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Show Choreo</title>
 <style>
   * { box-sizing: border-box; }
@@ -38,6 +38,35 @@
   .item { cursor: pointer; }
   .item:hover { color: #fff; }
   #status { color: #9fd59f; }
+  #mobilebar, #scrub, .touch { display: none; }
+  @media (pointer: coarse) { .mouse { display: none; } .touch { display: block; } }
+  .extra, #filebar { display: contents; }
+
+  /* phones: the view fills the screen; panels are sheets that open one at a time over it */
+  @media (max-width: 900px), (max-height: 500px) and (pointer: coarse) {
+    body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; font-size: 14px; }
+    main { flex: 1; min-height: 0; }
+    footer { flex: none; }
+    aside { display: none; position: fixed; left: 0; right: 0; bottom: var(--bar, 100px); max-height: 55%;
+            z-index: 5; background: #0f121a; border-top: 1px solid #39445e; border-radius: 12px 12px 0 0;
+            box-shadow: 0 -8px 24px rgba(0,0,0,.6); padding: 10px 14px 16px; }
+    #left, #right { border-width: 1px 0 0; }
+    body[data-sheet="left"] #left, body[data-sheet="right"] #right { display: block; }
+    #mobilebar { display: flex; gap: 6px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
+    #mobilebar button { flex: 1; min-height: 40px; padding: 4px 2px; }
+    #transport { flex-wrap: nowrap; padding: 6px 8px 0; gap: 6px; }
+    #transport > button { min-height: 40px; min-width: 44px; }
+    #scrub { display: block; flex: 1; min-width: 0; width: auto; height: 40px; }
+    .extra { display: none; }
+    #lanesbox { display: none; }
+    body[data-sheet="lanes"] #lanesbox { display: block; flex: none; height: 32dvh; }
+    body[data-sheet="lanes"] #transport { flex-wrap: wrap; }
+    body[data-sheet="lanes"] .extra { display: contents; }
+    #speed, #span { width: 90px; vertical-align: middle; }
+    #right #filebar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+    button, select, input[type=text], input[type=number] { min-height: 34px; }
+    input[type=text], input[type=number], select { font-size: 16px; }    /* smaller makes a phone zoom the page */
+  }
 </style>
 </head>
 <body>
@@ -58,7 +87,8 @@
   </div>
   <div class="row">left drag: <button data-mode="select" class="on">select</button><button data-mode="orbit">orbit</button><button data-mode="pan">pan</button></div>
   <label><input id="callouts" type="checkbox" checked>callouts</label>
-  <div class="dim">Right drag or Option-drag: orbit. Middle or Shift + right drag: pan. Wheel or pinch: zoom.
+  <div class="dim touch">One finger turns, two fingers zoom and move. Tap to pick. Switch "drag" to select to box several.</div>
+  <div class="dim mouse">Right drag or Option-drag: orbit. Middle or Shift + right drag: pan. Wheel or pinch: zoom.
     Box: Shift adds, Ctrl or Cmd takes fixtures. Esc clears.</div>
   <h3>Performers <span class="dim">(tick shows, name chooses)</span></h3>
   <div id="performers"></div>
@@ -68,6 +98,7 @@
 </aside>
 
 <main><canvas id="scene"></canvas></main>
+
 
 <aside id="right">
   <div><b id="barline">loading</b> <span id="section" class="dim"></span></div>
@@ -90,15 +121,26 @@
 <footer>
   <div id="transport">
     <button id="play">play</button><button id="prevbar">&lt; bar</button><button id="nextbar">bar &gt;</button>
+    <input id="scrub" type="range" min="0" max="10000" step="1" value="0" aria-label="position in the show">
+    <span class="extra">
     <label><input id="sound" type="checkbox" checked>sound</label>
-    speed <input id="speed" type="range" min="0.1" max="1" step="0.05" value="1"><span id="speedv">1.00x</span>
-    bars shown <input id="span" type="range" min="2" max="64" step="1" value="8"><span id="spanv">8</span>
-    <button id="save">save marks file</button>
-    <input id="upto" type="number" value="9" style="width:64px"><button id="export">export up to bar</button>
-    <button id="clear" title="Remove every mark for this show from this browser">clear marks</button>
+    <label>speed <input id="speed" type="range" min="0.1" max="1" step="0.05" value="1"><span id="speedv">1.00x</span></label>
+    <label>bars shown <input id="span" type="range" min="2" max="64" step="1" value="8"><span id="spanv">8</span></label>
+    <span id="filebar">
+      <button id="save">save marks file</button>
+      <input id="upto" type="number" value="9" style="width:64px"><button id="export">export up to bar</button>
+      <button id="clear" title="Remove every mark for this show from this browser">clear marks</button>
+    </span>
+    </span>
     <span id="status"></span>
   </div>
   <div id="lanesbox"><canvas id="lanes"></canvas></div>
+  <nav id="mobilebar">
+    <button data-sheet="left">show &amp; files</button>
+    <button data-sheet="right">notes &amp; marks</button>
+    <button data-sheet="lanes">timeline</button>
+    <button id="touchmode">drag: turn</button>
+  </nav>
 </footer>
 <script type="module" src="app.js"></script>
 </body>

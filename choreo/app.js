@@ -110,6 +110,8 @@ const dirty = () => { need = true; };
 let statusTimer = 0;
 function status(msg) { $("status").textContent = msg; clearTimeout(statusTimer); statusTimer = setTimeout(() => $("status").textContent = "", 5000); }
 
+const phone = matchMedia("(max-width: 900px), (max-height: 500px) and (pointer: coarse)");
+
 // ---------------------------------------------------------------- camera
 let cam = null;
 function makeCamera(w, h) {
@@ -164,6 +166,8 @@ function frameStage() {
   }
   view.pivot = mul(add(lo, hi), .5);
   view.dist = Math.max(8, Math.hypot(...sub(hi, lo)) * 1.15);
+  const aspect = scene.clientWidth / Math.max(1, scene.clientHeight);
+  if (aspect < 1.3) view.dist = Math.min(120, Math.max(view.dist, ((hi[0] - lo[0]) / 2 + .6) / (Math.tan(view.fov * Math.PI / 360) * aspect)));
   view.yaw = 0; view.pitch = .12; view.mode = "orbit";
 }
 
@@ -271,8 +275,8 @@ function fixturePoints() {                            // screen data of every fi
   }
   return out;
 }
-function pick(mx, my) {
-  let best = null, dist = 12;
+function pick(mx, my, reach = 12) {
+  let best = null, dist = reach;
   const near = (p, item) => { if (p) { const d = Math.hypot(p[0] - mx, p[1] - my); if (d < dist) { best = item; dist = d; } } };
   show.performers.forEach((_, i) => {
     if (ui.visible[i]) show.joints.forEach((_, j) => { const v = show.joint(i, j, app.t); if (v) near(project(v), ["joint", i, j]); });
@@ -295,9 +299,9 @@ function boxItems(x0, y0, x1, y1, lampsOnly) {
   for (const f of fixturePoints()) if (inside(project(f.lamp ? f.a : mul(add(f.a, f.b), .5)))) items.push(["fixture", f.i]);
   return items;
 }
-function releaseBox(x0, y0, x1, y1, addTo, lampsOnly) {
+function releaseBox(x0, y0, x1, y1, addTo, lampsOnly, reach) {
   if (Math.hypot(x1 - x0, y1 - y0) < 5) {             // a click
-    const got = pick(x1, y1);
+    const got = pick(x1, y1, reach);
     if (!addTo) select(got ? [got] : []);
     else if (got) select(ui.sel.some((s) => same(s, got)) ? ui.sel.filter((s) => !same(s, got)) : [...ui.sel, got]);
     return;
@@ -363,6 +367,11 @@ function drawScene() {
     tag(g, lx, box[1] + 2, text, c, true);
   }
   drawMarks(g);
+  if (phone.matches) {
+    const bar = show.bar(app.t), sec = show.sections.find((x) => x.bar0 <= bar && bar < x.bar1);
+    tag(g, 10, 8, `${show.title}  bar ${Math.floor(bar)}${sec ? "  " + sec.name : ""}`, "#d8dbe2");
+    if (ui.sel.length) tag(g, 10, 28, `${ui.sel.length} selected`, "#ffd832");
+  }
   for (const s of ui.sel) if (s[0] === "point") { const q = doc.points[s[1]], p = q && project([q.x, q.y, q.z]); if (p) ring(g, p, 11, "#fff"); }
   drawGizmo(g);
   const d = ui.drag;
@@ -424,18 +433,27 @@ function drawGizmo(g) {
 // ---------------------------------------------------------------- mouse and keys
 const at = (e) => { const r = scene.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 scene.addEventListener("contextmenu", (e) => e.preventDefault());
+const fingers = new Map();
+const pinchNow = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
+function panBy(dx, dy) { view.mode = "orbit"; view.pivot = sub(view.pivot, mul(sub(mul(cam.r, dx), mul(cam.u, dy)), view.dist / cam.focal)); }
 scene.addEventListener("pointerdown", (e) => {
   if (!show) return;
   e.preventDefault();
   if (document.activeElement) document.activeElement.blur();
-  scene.setPointerCapture(e.pointerId);
-  const [x, y] = at(e);
+  try { scene.setPointerCapture(e.pointerId); } catch { /* the pointer has already gone */ }
+  const [x, y] = at(e), touch = e.pointerType === "touch";
+  if (touch) {
+    document.body.dataset.sheet = document.body.dataset.sheet === "lanes" ? "lanes" : "";
+    fingers.set(e.pointerId, [x, y]);
+    if (fingers.size >= 2) { ui.drag = { kind: "pinch", ...pinchNow() }; dirty(); return; }
+  }
   let kind = e.button === 1 ? "pan" : e.button === 2 ? (e.shiftKey ? "pan" : "orbit")
     : e.altKey ? "orbit" : ui.dragMode === "select" ? "box" : ui.dragMode;
+  const reach = touch ? 24 : 11;
   let axis = null;
   if (e.button === 0) {
     stop();
-    const hit = ui.handles.find(([p]) => Math.hypot(p[0] - x, p[1] - y) < 11);
+    const hit = ui.handles.find(([p]) => Math.hypot(p[0] - x, p[1] - y) < reach);
     if (hit && ui.target) { kind = hit[1] < 0 ? "free" : "axis"; axis = hit[1]; }
     else if (ui.placing) {
       const d = add(add(mul(cam.f, cam.focal), mul(cam.r, x - cam.cx)), mul(cam.u, cam.cy - y));
@@ -448,18 +466,27 @@ scene.addEventListener("pointerdown", (e) => {
       return;
     }
   }
-  ui.drag = { kind, axis, x0: x, y0: y, x, y, id: e.pointerId };
+  ui.drag = { kind, axis, x0: x, y0: y, x, y, id: e.pointerId, touch, far: 0 };
   dirty();
 });
 scene.addEventListener("pointermove", (e) => {
   const d = ui.drag;
+  if (fingers.has(e.pointerId)) fingers.set(e.pointerId, at(e));
+  if (d && d.kind === "pinch") {
+    if (fingers.size < 2) return;
+    const now = pinchNow();
+    view.mode = "orbit"; view.dist = clamp(view.dist * d.d / Math.max(1, now.d), 1.5, 120);
+    panBy(now.x - d.x, now.y - d.y);
+    Object.assign(d, now); dirty(); return;
+  }
   if (!d || d.id !== e.pointerId) return;
   const [x, y] = at(e), dx = x - d.x, dy = y - d.y;
   d.x = x; d.y = y;
+  d.far = Math.max(d.far, Math.hypot(x - d.x0, y - d.y0));
   if (d.kind === "orbit") {
     view.mode = "orbit"; view.yaw -= dx * .006; view.pitch = clamp(view.pitch + dy * .005, -.2, 1.54);
   } else if (d.kind === "pan") {
-    view.mode = "orbit"; view.pivot = sub(view.pivot, mul(sub(mul(cam.r, dx), mul(cam.u, dy)), view.dist / cam.focal));
+    panBy(dx, dy);
   } else if (d.kind === "free" && ui.target) {
     const depth = Math.max(.1, dot(sub(ui.target, cam.eye), cam.f));
     ui.target = add(ui.target, mul(sub(mul(cam.r, dx), mul(cam.u, dy)), depth / cam.focal));
@@ -475,10 +502,13 @@ scene.addEventListener("pointermove", (e) => {
 });
 function endDrag(e) {
   const d = ui.drag;
+  fingers.delete(e.pointerId);
+  if (d && d.kind === "pinch") { if (!fingers.size) ui.drag = null; return; }   // the last finger up ends it
   if (!d || d.id !== e.pointerId) return;
   ui.drag = null;
   if (e.type !== "pointercancel") {
     if (d.kind === "free" || d.kind === "axis") { moved(); panels(); }
+    else if (d.touch && d.far < 8) releaseBox(d.x, d.y, d.x, d.y, false, false, 24);   // a tap picks
     else if (d.kind === "box") releaseBox(d.x0, d.y0, d.x, d.y, e.shiftKey, e.ctrlKey || e.metaKey);
   }
   dirty();
@@ -520,6 +550,30 @@ $("nextbar").onclick = () => seek(show.timeOfBar(Math.floor(show.bar(app.t) + 1.
 $("speed").oninput = (e) => { app.speed = +e.target.value; audio.playbackRate = app.speed; $("speedv").textContent = app.speed.toFixed(2) + "x"; };
 $("span").oninput = (e) => { app.spanBars = +e.target.value; $("spanv").textContent = e.target.value; dirty(); };
 $("sound").onchange = () => { if (app.playing) { audio.pause(); play(); } };
+
+const scrubBar = $("scrub");
+let scrubbing = false;
+scrubBar.addEventListener("pointerdown", () => { if (show) { scrubbing = true; stop(); } });
+for (const type of ["pointerup", "pointercancel", "change"]) scrubBar.addEventListener(type, () => { scrubbing = false; });
+scrubBar.oninput = () => { if (show) seek(scrubBar.value / 10000 * show.duration); };
+
+// phones: one sheet at a time
+function sheet(name) {
+  document.body.dataset.sheet = document.body.dataset.sheet === name ? "" : name;
+  document.body.style.setProperty("--bar", document.querySelector("footer").offsetHeight + "px");
+  dirty();
+}
+for (const b of document.querySelectorAll("#mobilebar [data-sheet]")) b.onclick = () => sheet(b.dataset.sheet);
+// on a phone the marks-file buttons live with the notes, leaving the timeline room
+const fileBar = $("filebar"), fileBarHome = fileBar.parentNode;
+function placeFileBar() { if (phone.matches) $("right").insertBefore(fileBar, $("lists")); else fileBarHome.appendChild(fileBar); }
+function setMode(mode) {
+  ui.dragMode = mode;
+  for (const x of document.querySelectorAll("[data-mode]")) x.classList.toggle("on", x.dataset.mode === mode);
+  $("touchmode").textContent = "drag: " + { select: "select", orbit: "turn", pan: "move" }[mode];
+  $("touchmode").classList.toggle("on", mode === "select");
+}
+$("touchmode").onclick = () => setMode(ui.dragMode === "orbit" ? "select" : "orbit");
 
 // ---------------------------------------------------------------- your files (kept in IndexedDB)
 let files = [];                                        // {key, name, type, blob, duration, url}
@@ -760,10 +814,7 @@ for (const b of document.querySelectorAll("[data-view]")) b.onclick = () => {
   else { view.mode = "orbit"; [view.yaw, view.pitch] = { house: [0, .12], top: [0, 1.54], side: [Math.PI / 2, .1] }[v]; }
   dirty();
 };
-for (const b of document.querySelectorAll("[data-mode]")) b.onclick = () => {
-  ui.dragMode = b.dataset.mode;
-  for (const x of document.querySelectorAll("[data-mode]")) x.classList.toggle("on", x === b);
-};
+for (const b of document.querySelectorAll("[data-mode]")) b.onclick = () => setMode(b.dataset.mode);
 $("callouts").onchange = dirty;
 
 // ---------------------------------------------------------------- timeline
@@ -882,12 +933,19 @@ function tick(now) {
     if (need) {
       need = false;
       if (!ui.drag && !app.playing && ui.sel.length && ui.targetT !== app.t) { place(); panels(); }
-      try { drawScene(); drawLanes(); rightPanel(); } catch (e) { status(e.message); console.error(e); }
+      if (!scrubbing) scrubBar.value = Math.round(app.t / show.duration * 10000);
+      try { drawScene(); if (lanesBox.clientHeight) drawLanes(); rightPanel(); } catch (e) { status(e.message); console.error(e); }
     }
   }
   requestAnimationFrame(tick);
 }
 addEventListener("resize", dirty);
+new ResizeObserver(dirty).observe(scene);
+placeFileBar();
+phone.addEventListener("change", () => { document.body.dataset.sheet = ""; placeFileBar(); if (show) frameStage(); dirty(); });
+if (phone.matches) { setMode("orbit"); $("callouts").checked = false; }
+// iPhone file pickers grey out unfamiliar endings such as .toon, so let them offer any file
+if (matchMedia("(pointer: coarse)").matches) $("picker").removeAttribute("accept");
 
 async function start() {
   if (!("DecompressionStream" in window)) { setText($("barline"), "This browser is too old: use Safari 16.4 or later, or a current Chrome or Firefox."); return; }
