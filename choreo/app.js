@@ -396,7 +396,7 @@ function drawScene() {
     tag(g, lx, box[1] + 2, text, c, true);
   }
   drawMarks(g);
-  const turning = ui.drag && (ui.drag.kind === "orbit" || ui.drag.what === "rotate");
+  const turning = ui.drag && ui.drag.kind === "orbit";
   if (turning) {                                      // show what the view is going round
     const p = project(ui.drag.about || view.pivot);
     if (p) { ring(g, p, 7, "#ffffff", 1.5); disc(g, p, 2, "#ffffff"); }
@@ -468,22 +468,14 @@ function drawGizmo(g) {
 const at = (e) => { const r = scene.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 scene.addEventListener("contextmenu", (e) => e.preventDefault());
 const fingers = new Map();
-const pinchNow = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), a: Math.atan2(b[1] - a[1], b[0] - a[0]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
-const turn = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));       // shortest way round
+const pinchNow = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
 function orbitBy(dx, dy, about) { rotateView(-dx * .006, dy * .005, about); }
-// Two fingers: moving towards or away from each other zooms; twisting or sliding them rotates.
-// Which one is decided once, early in the gesture, so a pinch does not also spin the view.
+// Two fingers slide the view and pinch to zoom, both at once. Only double tap and drag rotates.
 function twoFingers(d) {
   const now = pinchNow();
-  if (!d.what) {
-    const spread = Math.abs(now.d - d.start.d), slide = Math.hypot(now.x - d.start.x, now.y - d.start.y);
-    const swing = Math.abs(turn(d.start.a, now.a)) * d.start.d / 2;
-    if (Math.max(spread, slide, swing) < 12) return;
-    d.what = spread > 1.2 * (slide + swing) ? "zoom" : "rotate";
-    if (d.what === "rotate") d.about = orbitCentre();
-  }
-  if (d.what === "zoom") { adoptCam(); view.dist = clamp(view.dist * d.d / Math.max(1, now.d), 1.5, 120); }
-  else { orbitBy(now.x - d.x, now.y - d.y, d.about); rotateView(turn(d.a, now.a), 0, d.about); }
+  adoptCam();
+  view.dist = clamp(view.dist * d.d / Math.max(1, now.d), 1.5, 120);
+  panBy(now.x - d.x, now.y - d.y);
   Object.assign(d, now);
 }
 // a tap picks after a short wait, so that the first half of "double tap and drag" leaves the selection alone
@@ -512,8 +504,7 @@ scene.addEventListener("pointerdown", (e) => {
       const d = ui.drag;
       if (d && (d.kind === "free" || d.kind === "axis") && d.far >= 8) { moved(); panels(); }
       if (tapped) { clearTimeout(tapped.timer); tapped = null; }
-      const now = pinchNow();
-      ui.drag = { kind: "pinch", start: now, what: "", ...now }; dirty(); return;
+      ui.drag = { kind: "pinch", ...pinchNow() }; dirty(); return;
     }
     if (secondTap(x, y)) {
       ui.drag = { kind: "orbit", about: orbitCentre(), x0: x, y0: y, x, y, id: e.pointerId, touch, far: 0, second: true };
