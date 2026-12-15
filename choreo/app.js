@@ -681,14 +681,24 @@ async function addFiles(list) {
   }
   useTrack(); fileList();
 }
-// the track picked for this show, else the one whose length matches it best
+const plain = (x) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
+const named = (id, name) => plain(name).includes(plain(id.split("_")[0]));   // "Minefield.mp3" is minefield_x
+const lengthOff = (x) => x.duration > 0 ? Math.abs(x.duration - show.duration) : Infinity;
+// a track was clicked: go to its show if this one is not it, and play
+async function playTrack(key) {
+  const f = files.find((x) => x.key === key);
+  const other = !named(show.id, f.name) && !(lengthOff(f) < 3) && shows.find((s) => named(s.id, f.name));
+  if (other) { localStorage.setItem(`choreo.track.${other.id}`, key); await openShow(other.id); }
+  useTrack(key); fileList(); play();
+}
+// the track picked for this show, else one named for it, else the closest length
 function useTrack(key) {
   if (!show) return;
   if (key) localStorage.setItem(chosenKey(), key);
   const tracks = files.filter((f) => f.type === "audio");
   const want = localStorage.getItem(chosenKey());
-  const off = (x) => x.duration > 0 ? Math.abs(x.duration - show.duration) : Infinity;
-  const f = tracks.find((x) => x.key === want) || [...tracks].sort((a, b) => off(a) - off(b))[0] || null;
+  const best = (list) => [...list].sort((a, b) => lengthOff(a) - lengthOff(b))[0];
+  const f = tracks.find((x) => x.key === want) || best(tracks.filter((x) => named(show.id, x.name))) || best(tracks) || null;
   if ((f ? f.key : "") === audio.dataset.key) return;
   const wasPlaying = app.playing;
   stop();
@@ -709,7 +719,7 @@ function fileList() {
   const rows = files.map((f) => {
     const drop = button("x", () => { files = files.filter((x) => x !== f); forget(f.key); if (f.url) URL.revokeObjectURL(f.url); useTrack(); fileList(); });
     const main = f.type === "audio"
-      ? el("label", { className: "grow", title: f.name }, el("input", { type: "radio", name: "track", checked: audio.dataset.key === f.key, onchange: () => useTrack(f.key) }),
+      ? el("label", { className: "grow", title: f.name }, el("input", { type: "radio", name: "track", checked: audio.dataset.key === f.key, onclick: () => playTrack(f.key) }),
         f.duration > 0 ? `${f.name} (${Math.floor(f.duration / 60)}:${String(Math.floor(f.duration % 60)).padStart(2, "0")})` : f.name)
       : el("span", { className: "grow item", title: "load these marks", textContent: `marks: ${f.name}`, onclick: () => loadMarks(f) });
     return el("div", { className: "row" }, main, drop);
