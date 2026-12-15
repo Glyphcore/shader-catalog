@@ -8,17 +8,44 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; }
   body { background: #0b0c10; color: #d8dbe2; font: 13px/1.45 system-ui, -apple-system, Segoe UI, sans-serif;
-         display: grid; grid-template-columns: 240px minmax(0, 1fr) 320px; grid-template-rows: minmax(0, 1fr) 300px; }
+         display: grid; grid-template-columns: 272px minmax(0, 1fr) 320px; grid-template-rows: minmax(0, 1fr) 300px; }
+  :root { --sel: #ffd832; --sel-tint: rgba(255,216,50,.13); --sel-tint2: rgba(255,216,50,.22); --dim: #8b93a3; --faint: #7f8794; --hover: rgba(255,255,255,.18); --hoverline: rgba(255,255,255,.55); --focus: #8fb3ff;
+          --solo: #35d0c0; --hide: #e0676a; --lock: #9aa3b5; --line: #252a35; }
   aside { overflow-y: auto; padding: 8px 10px; border-color: #252a35; border-style: solid; border-width: 0; }
-  #left { border-right-width: 1px; }
+  #left { border-right-width: 1px; display: flex; flex-direction: column; }
+  #left { overflow-y: auto; }
+  #leftscroll { flex: 0 1 auto; min-height: 0; max-height: 30%; overflow-y: auto; }
+  #leftscroll > section { margin-right: 2px; }
+  #left > #treebox { flex: 1 0 396px; display: flex; flex-direction: column; min-height: 396px; margin-top: 8px; }   /* 14 rows and their chrome; the column scrolls on a short window */
   #right { border-left-width: 1px; }
   main { position: relative; min-width: 0; }
   canvas { display: block; width: 100%; height: 100%; touch-action: none;
            user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   footer { grid-column: 1 / -1; border-top: 1px solid #252a35; display: flex; flex-direction: column; min-height: 0; }
   #transport { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 10px; }
-  #lanesbox { flex: 1; overflow-y: auto; overflow-x: hidden; min-height: 0; }
-  #lanes { height: auto; }
+  #lanesbox { flex: 1; overflow-y: auto; overflow-x: hidden; min-height: 0; position: relative; }
+  #lanes { height: auto; touch-action: pan-y; }
+  #ruler { position: sticky; top: 0; z-index: 3; height: 22px; display: block; cursor: ew-resize; touch-action: none; background: #0f121a; }
+  #tip { position: fixed; z-index: 30; max-width: 320px; padding: 4px 8px; background: #151a26; border: 1px solid #39445e; border-radius: 4px; font-size: 12px;
+         line-height: 1.4; color: #e6e9ef; white-space: pre-line; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.5); }
+  #tip[hidden] { display: none; }
+  #lists .row.sel { background: var(--sel-tint); box-shadow: inset 2px 0 0 var(--sel); }
+  #lists .row .item { cursor: pointer; }
+  #lists .row .go { padding: 0 6px; min-height: 20px; font-size: 11px; }
+  /* the selection card sits in a slot of fixed height, so choosing something never moves what is under it */
+  #selection { height: clamp(110px, 30vh, 232px); overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; }
+  /* what changes with the playhead lives in boxes of fixed height, so nothing under them moves while the show plays or seeks */
+  #info { height: 60px; overflow-y: auto; overflow-x: hidden; }
+  #barrow { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #nowbox { height: 150px; overflow-y: auto; overflow-x: hidden; }
+  #nowbox h3 { margin-top: 6px; }
+  #lists .row .item { display: flex; align-items: center; align-self: stretch; min-height: 28px; }
+  #addcue, #settime { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }     /* a long target name never wraps the row (that moved everything under it) */
+  .row:has(> #addcue) { flex-wrap: nowrap; } #addcue { flex: 1 1 0; } #newpoint { flex: none; }
+  #marksbar { flex-wrap: nowrap; } #marksbar #settime { flex: 1 1 0; } #marksbar label { flex: none; }
+  #selection .row input { min-height: 24px; }
+  #selection .row { min-height: 26px; }
+  button.off, button:disabled { opacity: .4; cursor: default; }
   h3 { margin: 12px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
        color: #8b93a3; }
   h3:first-child { margin-top: 0; }
@@ -40,8 +67,86 @@
   .item:hover { color: #fff; }
   #status { color: #9fd59f; }
   #mobilebar, #scrub, .touch { display: none; }
-  @media (pointer: coarse) { .mouse { display: none; } .touch { display: block; } }
+  @media (pointer: coarse) {
+    .mouse { display: none; } .touch { display: block; }
+    #ruler { height: 32px; }
+    #lists .row .go { min-height: 32px; min-width: 32px; font-size: 13px; }
+    #lists button { min-height: 32px; min-width: 32px; }
+    #lists .row .item { min-height: 32px; }
+    #selection .row input, #selection .row select { min-height: 32px; }
+    input[type=checkbox] { width: 32px; height: 32px; margin: 0 4px 0 0; vertical-align: middle; }
+    label { display: inline-flex; align-items: center; min-height: 32px; }
+  }
   .extra, #filebar { display: contents; }
+
+  /* the hierarchy tree */
+  #treehead { display: flex; align-items: center; gap: 6px; min-height: 24px; }
+  #treehead h3 { margin: 0; flex: 1; }
+  #treehead .meta { font-size: 11px; color: #8b93a3; font-variant-numeric: tabular-nums; }
+  #treehead button { padding: 0 6px; min-height: 20px; font-size: 11px; line-height: 18px; }
+  #multibar { display: none; align-items: center; gap: 6px; padding: 2px 6px; margin: 2px 0; background: #2a2a16; border: 1px solid #6b5d16; border-radius: 4px; color: var(--sel); }
+  #multibar.on { display: flex; }
+  #treewrap { position: relative; flex: 1; min-height: 0; border: 1px solid var(--line); border-radius: 4px; background: #0d1017; }
+  #tree { position: absolute; inset: 0; scrollbar-gutter: stable; overflow-y: auto; overflow-x: hidden; outline: none; touch-action: pan-y; overscroll-behavior: contain;
+          user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; border-radius: 4px; }
+  #tree:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+  .tspacer { position: relative; width: 100%; }
+  .trow { position: absolute; left: 0; right: 0; height: var(--trow, 24px); display: flex; align-items: center; gap: 2px; padding: 0 4px 0 2px;
+          font-size: 12px; white-space: nowrap; border-left: 2px solid transparent; transition: background-color .09s; cursor: default; }
+  .trow.sel { background: var(--sel-tint); border-left-color: var(--sel); }
+  .trow.sel.primary { background: var(--sel-tint2); }
+  .trow.hov, .trow.near { background: var(--hover); box-shadow: inset 0 0 0 1px var(--hoverline); }
+  .trow.near:not(.hov) { box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); }
+  .trow.dim .tname, .trow.dim .tcnt, .trow.dim .tsw { opacity: .4; }
+  .tind { flex: none; }
+  .ttw { flex: none; width: 18px; height: 100%; position: relative; }
+  .ttw:not(.none)::after { content: ""; position: absolute; left: calc(50% - 3px); top: calc(50% - 4px); border: 4px solid transparent; border-left: 6px solid #8b93a3; transition: transform .14s; transform-origin: 1px 4px; }
+  .ttw.open::after { transform: rotate(90deg); }
+  .ttw:not(.none):hover::after { border-left-color: #fff; }
+  .tsw { flex: none; width: 8px; height: 8px; border-radius: 2px; margin: 0 3px 0 1px; }
+  .tname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .trow.root { border-top: 1px solid var(--line); }
+  .trow.root:first-child, .tspacer > .tslot:first-child .trow.root { border-top-color: transparent; }
+  .trow.root .tname { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+  .trow.unlit .tname { font-style: italic; opacity: .65; }
+  .tcnt { flex: none; min-width: 34px; text-align: right; font-size: 11px; color: #7f8794; font-variant-numeric: tabular-nums; padding-right: 2px; }
+  .tcnt.has { color: var(--sel); }
+  .tsml { flex: none; display: flex; gap: 2px; }
+  .sml, .tmore { width: var(--tbtn, 18px); height: var(--tbtn, 18px); min-height: 0 !important; padding: 0 !important; font-size: 11px; font-weight: 700; line-height: 1;
+                 background: transparent; border: 1px solid transparent; color: #8b93a3; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; }
+  .tmore { width: 22px; font-size: 14px; font-weight: 400; margin-left: 6px; }
+  .trow:not(:hover):not(.sel) .sml:not(.on):not(.inh), .trow:not(:hover):not(.sel) .tmore { opacity: .35; }
+  .sml:hover, .tmore:hover { color: #fff; border-color: #44506b; background: #1b2333; }
+  .sml.on.s { background: var(--solo); border-color: var(--solo); color: #04201d; }
+  .sml.on.m { background: var(--hide); border-color: var(--hide); color: #2b0a0b; }
+  .sml.on.l { background: var(--lock); border-color: var(--lock); color: #12151c; }
+  .sml.inh { opacity: .5; border-style: dashed; border-color: #5a6275; }
+  .sml.inh.m { color: var(--hide); } .sml.inh.l { color: var(--lock); } .sml.inh.s { color: var(--solo); }
+  #treefoot { display: flex; align-items: center; gap: 8px; min-height: 22px; margin-top: 4px; font-size: 11px; color: var(--dim); min-width: 0; }
+  #treenote { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tchip { flex: none; max-width: 100%; padding: 0 8px; height: 18px; line-height: 18px; font-size: 11px; border-radius: 9px; cursor: pointer;
+           background: rgba(143,179,255,.78); color: #06101f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tchip:hover { background: #8fb3ff; }
+  .tmenu { position: absolute; z-index: 3; display: flex; flex-direction: column; min-width: 110px; padding: 4px; background: #151a26; border: 1px solid #39445e; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.5); }
+  .tmenu[hidden], .tchip[hidden] { display: none; }
+  @media (pointer: coarse) { .trow .sml:not(.on):not(.inh), .trow .tmore { opacity: .6 !important; } .ttw { width: 32px; } .tmore { width: 32px; height: 32px; } }
+  .tmenu button { text-align: left; border: 0; background: transparent; padding: 3px 8px; }
+  .tmenu button:hover { background: #26324c; }
+  #solochip { position: absolute; top: 8px; right: 8px; display: none; align-items: center; gap: 8px; padding: 3px 4px 3px 10px; font-size: 12px; z-index: 2;
+              background: rgba(10,12,18,.82); border: 1px solid #39445e; border-radius: 12px; font-variant-numeric: tabular-nums; }
+  #solochip.on { display: flex; }
+  #solochip .s { color: var(--solo); } #solochip .m { color: var(--hide); } #solochip .l { color: var(--lock); }
+  #solochip button { padding: 0 8px; min-height: 20px; border-radius: 10px; font-size: 11px; line-height: 18px; }
+  #keysheet { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
+  #keysheet.on { display: flex; }
+  #keysheet > div { max-width: 560px; max-height: 80vh; overflow: auto; padding: 14px 18px; background: #11151f; border: 1px solid #39445e; border-radius: 10px; }
+  #keysheet table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  #keysheet td { padding: 2px 8px 2px 0; vertical-align: top; }
+  #keysheet td:first-child { white-space: nowrap; color: #d8dbe2; font-weight: 600; }
+  #keysheet td:nth-child(2) { color: #aab1c0; }
+  #keysheet p { margin: 8px 0 0; font-size: 12px; color: #aab1c0; }
+  #live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
   /* phones: the view fills the screen; panels are sheets that open one at a time over it */
   @media (max-width: 900px), (max-height: 500px) and (pointer: coarse) {
@@ -52,7 +157,15 @@
             z-index: 5; background: #0f121a; border-top: 1px solid #39445e; border-radius: 12px 12px 0 0;
             box-shadow: 0 -8px 24px rgba(0,0,0,.6); padding: 10px 14px 16px; }
     #left, #right { border-width: 1px 0 0; }
-    body[data-sheet="left"] #left, body[data-sheet="right"] #right { display: block; }
+    #showsec { order: -2; } #left > #treebox { order: -1; flex: none; height: 300px; min-height: 0; } #solochip { top: 36px; }
+    #tree { touch-action: pan-y; }
+    #left { display: none; overflow-y: auto; } #leftscroll { display: contents; }
+    body[data-sheet="left"] #left { display: flex; } body[data-sheet="right"] #right { display: flex; flex-direction: column; }
+    #right > * { flex: none; }
+    /* a selected mark's card and the set-at-playhead button come first in the notes & marks sheet */
+    #right[data-marksel] #selhead { order: -5; margin-top: 0; } #right[data-marksel] #selection { order: -4; height: 190px; }
+    #right[data-marksel] #marksbar { order: -3; } #right[data-marksel] #createbar { order: -2; }
+    #selection { height: 150px; }
     #mobilebar { display: flex; gap: 6px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
     #mobilebar button { flex: 1; min-height: 40px; padding: 4px 2px; }
     #transport { flex-wrap: nowrap; padding: 6px 8px 0; gap: 6px; }
@@ -72,42 +185,51 @@
 </head>
 <body>
 <aside id="left">
-  <h3>Show</h3>
-  <div id="shows" class="row"></div>
-  <h3>Your files</h3>
-  <div id="drop">Drop music or marks files here<br>
-    <button id="choose">choose files</button>
-    <input id="picker" type="file" multiple accept="audio/*,.toon" hidden>
-    <div class="dim">they stay in this browser</div>
+  <div id="leftscroll">
+  <section id="showsec">
+    <h3>Show</h3>
+    <div id="shows" class="row"></div>
+  </section>
+  <section id="filesec">
+    <h3>Your files</h3>
+    <div id="drop">Drop music or marks files here<br>
+      <button id="choose">choose files</button>
+      <input id="picker" type="file" multiple accept="audio/*,.toon" hidden>
+      <div class="dim">they stay in this browser</div>
+    </div>
+    <div id="files"></div>
+    <h3>View</h3>
+    <div class="row">
+      <button data-view="house">house</button><button data-view="top">top</button><button data-view="side">side</button>
+      <button data-view="cam">show cam</button><button data-view="fit">fit</button>
+    </div>
+    <div class="row">left drag: <button data-mode="select" class="on">select</button><button data-mode="orbit">orbit</button><button data-mode="pan">pan</button></div>
+    <label><input id="callouts" type="checkbox" checked>callouts</label>
+    <div class="dim touch">One finger moves the view. Double tap and drag to rotate (round the selection, if there is one). Two fingers: slide to move, pinch to zoom. Tap to pick. Switch "drag" to select to box several. Long-press a tree row to select several.</div>
+    <div class="dim mouse">Press ? for shortcuts and mouse gestures.</div>
+  </section>
   </div>
-  <div id="files"></div>
-  <h3>View</h3>
-  <div class="row">
-    <button data-view="house">house</button><button data-view="top">top</button><button data-view="side">side</button>
-    <button data-view="cam">show cam</button><button data-view="fit">fit</button>
-  </div>
-  <div class="row">left drag: <button data-mode="select" class="on">select</button><button data-mode="orbit">orbit</button><button data-mode="pan">pan</button></div>
-  <label><input id="callouts" type="checkbox" checked>callouts</label>
-  <div class="dim touch">One finger moves the view. Double tap and drag to rotate (round the selection, if there is one). Two fingers: slide to move, pinch to zoom. Tap to pick. Switch "drag" to select to box several.</div>
-  <div class="dim mouse">Right drag or Option-drag: orbit (round the selection, if there is one). Middle or Shift + right drag: pan. Wheel or pinch: zoom.
-    Box: Shift adds, Ctrl or Cmd takes fixtures. Esc clears.</div>
-  <h3>Performers <span class="dim">(tick shows, name chooses)</span></h3>
-  <div id="performers"></div>
-  <h3>Fixtures</h3>
-  <div class="row"><button id="fxall">all</button><button id="fxnone">none</button></div>
-  <div id="groups"></div>
+  <section id="treebox">
+    <div id="treehead"><h3>Tree</h3><span class="meta" id="treemeta"></span><button id="treehelp" data-tip="Shortcuts and gestures (?)" aria-label="shortcuts">?</button></div>
+    <div id="multibar"><span id="multitext">0 selected</span><button id="multidone">done</button></div>
+    <div id="treewrap"><div id="tree"></div><div class="tmenu" hidden></div></div>
+    <div id="treefoot"><span class="tchip top" role="button" hidden></span><span class="tchip bot" role="button" hidden></span><span id="treenote" role="status"></span></div>
+  </section>
 </aside>
 
-<main><canvas id="scene"></canvas></main>
+<main><canvas id="scene"></canvas>
+  <div id="solochip" role="status"><span class="s" id="chipS"></span><span class="m" id="chipM"></span><span class="l" id="chipL"></span><button id="chipclear" data-tip="Clear every solo and hide (Ctrl+Z undoes)">clear</button><button id="chiplock" data-tip="Unlock everything (Ctrl+Z undoes)">unlock</button></div>
+</main>
+<div id="keysheet" role="dialog" aria-label="shortcuts"><div></div></div>
+<div id="live" aria-live="polite"></div>
 
 
 <aside id="right">
-  <div><b id="barline">loading</b> <span id="section" class="dim"></span></div>
-  <div id="block"></div>
-  <div id="wide"></div>
-  <h3>Performers now</h3>
-  <div id="now"></div>
-  <h3>Selection</h3>
+  <div id="info"><div id="barrow"><b id="barline">loading</b> <span id="section" class="dim"></span></div><div id="block"></div></div>
+  <div class="row" id="marksbar"><button id="settime" data-tip="Move the selected marks to the playhead, keeping their offsets (T). Shift+T or the box: all at one time" disabled>set marks at playhead</button>
+    <label data-tip="Put every selected mark at the same time"><input id="stackmarks" type="checkbox">stack</label></div>
+  <div class="row" id="createbar"><button id="addcue">add cue</button><button id="newpoint">new point (click floor)</button></div>
+  <h3 id="selhead">Selection</h3>
   <div id="selection"></div>
   <h3>Cue (a note on bars)</h3>
   <div class="row">bars <input id="bar0" type="number" value="1" style="width:64px"> to
@@ -115,7 +237,7 @@
   <div class="row"><select id="category" class="grow"></select></div>
   <div class="row"><input id="quality" type="text" class="grow" placeholder="quality"></div>
   <div class="row"><input id="note" type="text" class="grow" placeholder="note"></div>
-  <div class="row"><button id="addcue">add cue</button><button id="newpoint">new point (click floor)</button></div>
+  <div id="nowbox"><div id="wide"></div><h3>Performers now</h3><div id="now"></div></div>
   <div id="lists"></div>
 </aside>
 
@@ -124,19 +246,20 @@
     <button id="play">play</button><button id="prevbar">&lt; bar</button><button id="nextbar">bar &gt;</button>
     <input id="scrub" type="range" min="0" max="10000" step="1" value="0" aria-label="position in the show">
     <span class="extra">
+    <button id="undo" disabled>undo</button><button id="redo" disabled>redo</button>
     <label><input id="sound" type="checkbox" checked>sound</label>
-    <label title="what each fixture group does, under the timeline"><input id="fxlanes" type="checkbox" checked>fixture lanes</label>
+    <label data-tip="What each fixture group does, under the timeline"><input id="fxlanes" type="checkbox" checked>fixture lanes</label>
     <label>speed <input id="speed" type="range" min="0.1" max="1" step="0.05" value="1"><span id="speedv">1.00x</span></label>
     <label>bars shown <input id="span" type="range" min="2" max="64" step="1" value="8"><span id="spanv">8</span></label>
     <span id="filebar">
       <button id="save">save marks file</button>
       <input id="upto" type="number" value="9" style="width:64px"><button id="export">export up to bar</button>
-      <button id="clear" title="Remove every mark for this show from this browser">clear marks</button>
+      <button id="clear" data-tip="Remove every mark for this show from this browser (undoable)">clear marks</button>
     </span>
     </span>
     <span id="status"></span>
   </div>
-  <div id="lanesbox"><canvas id="lanes"></canvas></div>
+  <div id="lanesbox"><canvas id="ruler" data-tip="Click or drag to set the position" aria-label="ruler: click or drag to set the position"></canvas><canvas id="lanes"></canvas></div>
   <nav id="mobilebar">
     <button data-sheet="left">show &amp; files</button>
     <button data-sheet="right">notes &amp; marks</button>
