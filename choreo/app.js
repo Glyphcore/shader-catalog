@@ -598,11 +598,16 @@ addEventListener("keydown", (e) => {
 const audio = new Audio();
 audio.preservesPitch = true;
 let last = performance.now();
-const hasSound = () => audio.src && $("sound").checked && audio.readyState > 0;
+const hasSound = () => !!audio.src && $("sound").checked;
+audio.onloadedmetadata = () => { audio.currentTime = Math.min(app.t, audio.duration || app.t); };
 function play() {
   if (app.t >= show.duration - .05) app.t = 0;
   app.playing = true; $("play").textContent = "pause";
-  if (hasSound() && app.t < audio.duration) { audio.currentTime = app.t; audio.playbackRate = app.speed; audio.play().catch((e) => status("sound: " + e.message)); }
+  if (hasSound() && !(app.t >= audio.duration)) {
+    if (audio.readyState > 0) audio.currentTime = app.t;
+    audio.playbackRate = app.speed; audio.play().catch((e) => status("sound: " + e.message));
+  } else if (!audio.src) status("no sound: choose a music file first, none comes with this page");
+  else if (!$("sound").checked) status("no sound: the sound box is off");
   dirty();
 }
 function stop() { app.playing = false; $("play").textContent = "play"; audio.pause(); dirty(); }
@@ -653,12 +658,14 @@ async function openDb() {
 const keep = (f) => db && request(db.transaction("files", "readwrite").objectStore("files").put({ ...f, url: undefined })).catch(() => status("too big to keep; it lasts until you close the page"));
 const forget = (key) => db && request(db.transaction("files", "readwrite").objectStore("files").delete(key));
 const chosenKey = () => `choreo.track.${show.id}`;
-function durationOf(blob) {
+function durationOf(blob) {                               // seconds; -1 not known yet, 0 cannot be played
   return new Promise((ok) => {
     const a = new Audio(), url = URL.createObjectURL(blob);
-    a.onloadedmetadata = () => { URL.revokeObjectURL(url); ok(a.duration); };
-    a.onerror = () => { URL.revokeObjectURL(url); ok(0); };
-    a.src = url;
+    const done = (d) => { clearTimeout(timer); a.onloadedmetadata = a.onerror = null; URL.revokeObjectURL(url); ok(d); };
+    const timer = setTimeout(() => done(-1), 3000);
+    a.onloadedmetadata = () => done(a.duration || -1);
+    a.onerror = () => done(0);
+    a.preload = "metadata"; a.src = url; a.load();
   });
 }
 async function addFiles(list) {
@@ -680,15 +687,14 @@ function useTrack(key) {
   if (key) localStorage.setItem(chosenKey(), key);
   const tracks = files.filter((f) => f.type === "audio");
   const want = localStorage.getItem(chosenKey());
-  let f = tracks.find((x) => x.key === want);
-  if (!f) f = tracks.filter((x) => Math.abs(x.duration - show.duration) < 3)
-    .sort((a, b) => Math.abs(a.duration - show.duration) - Math.abs(b.duration - show.duration))[0] || (tracks.length === 1 ? tracks[0] : null);
+  const off = (x) => x.duration > 0 ? Math.abs(x.duration - show.duration) : Infinity;
+  const f = tracks.find((x) => x.key === want) || [...tracks].sort((a, b) => off(a) - off(b))[0] || null;
   if ((f ? f.key : "") === audio.dataset.key) return;
   const wasPlaying = app.playing;
   stop();
   audio.dataset.key = f ? f.key : "";
   if (f) { f.url ||= URL.createObjectURL(f.blob); audio.src = f.url; } else { audio.removeAttribute("src"); audio.load(); }
-  if (wasPlaying) audio.onloadedmetadata = () => { audio.onloadedmetadata = null; play(); };
+  if (wasPlaying) play();
 }
 async function loadMarks(f) {
   const text = await f.blob.text(), scene = (text.match(/^scene:\s*(\S+)/m) || [])[1];
@@ -704,7 +710,7 @@ function fileList() {
     const drop = button("x", () => { files = files.filter((x) => x !== f); forget(f.key); if (f.url) URL.revokeObjectURL(f.url); useTrack(); fileList(); });
     const main = f.type === "audio"
       ? el("label", { className: "grow", title: f.name }, el("input", { type: "radio", name: "track", checked: audio.dataset.key === f.key, onchange: () => useTrack(f.key) }),
-        `${f.name} (${Math.floor(f.duration / 60)}:${String(Math.floor(f.duration % 60)).padStart(2, "0")})`)
+        f.duration > 0 ? `${f.name} (${Math.floor(f.duration / 60)}:${String(Math.floor(f.duration % 60)).padStart(2, "0")})` : f.name)
       : el("span", { className: "grow item", title: "load these marks", textContent: `marks: ${f.name}`, onclick: () => loadMarks(f) });
     return el("div", { className: "row" }, main, drop);
   });
@@ -988,7 +994,7 @@ function tick(now) {
   if (show) {
     if (app.playing) {
       // the sound is the clock while it plays; past its end, or without it, count frames
-      if (hasSound() && !audio.paused && !audio.ended) app.t = audio.currentTime;
+      if (hasSound() && audio.readyState > 0 && !audio.paused && !audio.ended) app.t = audio.currentTime;
       else app.t += dt * app.speed;
       if (app.t >= show.duration) { app.t = show.duration; stop(); }
       dirty();
