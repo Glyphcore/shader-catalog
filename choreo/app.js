@@ -1172,7 +1172,7 @@ function selectionPanel() {
     const card = C.cardOf(mdl.tree, mdl.sel.refs), only = mdl.sel.refs.length === 1 && C.isEntryRef(mdl.sel.refs[0]) && ui.byId.get(mdl.sel.refs[0]);
     if (only) {                                         // one timeline entry: what it is and when
       card.title = only.name || only.lane;
-      card.lines = [`${only.lane}${only.who.length ? ", " + only.who.join(" + ") : ""}`, `bars ${show.bar(only.t0).toFixed(1)} to ${show.bar(only.t1).toFixed(1)}, ${mmss(only.t0)} to ${mmss(only.t1)}`, "generated from the show: read-only"];
+      card.lines = [only.fx ? `fixture group, ${only.count} fixtures lit` : `${only.lane}${only.who.length ? ", " + only.who.join(" + ") : ""}`, `bars ${show.bar(only.t0).toFixed(1)} to ${show.bar(only.t1).toFixed(1)}, ${mmss(only.t0)} to ${mmss(only.t1)}`, "generated from the show: read-only"];
     }
     kids.push(el("div", { className: "card" }, el("b", { textContent: card.title }), ...card.lines.map((l) => el("div", { className: "dim", textContent: l }))));
   }
@@ -1415,6 +1415,30 @@ function paintFx(c, gi, y, t0, seconds, wpx, cols) {
     if (show.act1(gi, 6, k) > .5) { c.fillStyle = "rgba(255,255,255,.85)"; c.fillRect(xp, y + 2, 1, FXR - 4); }
   }
 }
+// a fixture group's runs: stretches where it is lit, merged across gaps under 0.2 s. They are the group's selectable entries in the lane
+// (id ev:fx|<group>|t0|t1, like every other entry), found once per group and kept.
+const fxRuns = new Map();
+function runsOf(gi) {
+  const key = show.id + "|" + gi;
+  let out = fxRuns.get(key);
+  if (out) return out;
+  out = [];
+  const name = show.activity[gi].name, gap = Math.max(1, Math.round(.2 * show.fps));
+  let a = -1, last = -1;
+  const close = () => {
+    if (a < 0) return;
+    const e = { lane: "fixtures", name, who: [], t0: a / show.fps, t1: (last + 1) / show.fps, fx: true, count: show.activity[gi].n };
+    e.id = "ev:fx|" + name + "|" + e.t0.toFixed(3) + "|" + e.t1.toFixed(3);
+    out.push(e); ui.byId.set(e.id, e); a = -1;
+  };
+  for (let k = 0; k < show.frames; k++) {
+    if (show.act1(gi, 0, k) > .002) { if (a < 0) a = k; last = k; }
+    else if (a >= 0 && k - last > gap) close();
+  }
+  close();
+  fxRuns.set(key, out);
+  return out;
+}
 function fxStrip(start, seconds, wpx, dpr) {
   const cs = Math.floor(start / seconds) * seconds - seconds, rows = laneFx.rows;
   const key = [show.id, rows.join(","), seconds.toFixed(4), wpx, dpr, cs.toFixed(3)].join("|");
@@ -1465,6 +1489,13 @@ function drawLanes() {
       const wpx = width - LABEL, n = laneFx.rows.indexOf(+who.slice(3)), dpr = window.devicePixelRatio || 1;
       const strip = fxStrip(start, seconds, wpx, dpr);
       g.drawImage(strip.cv, Math.round((start - strip.cs) / seconds * wpx * dpr), n * FXR * dpr, Math.round(wpx * dpr), FXR * dpr, LABEL, y, wpx, FXR);
+      for (const e of runsOf(+who.slice(3))) {            // each run is an entry: it selects, outlines on hover and when chosen
+        if (e.t1 < start || e.t0 > start + seconds) continue;
+        const a = Math.max(px(e.t0), LABEL), b = Math.max(px(e.t1), a + 3), on = chosen.has(e.id), hot = e.id === ui.evHover;
+        if (on) { g.fillStyle = "rgba(255,216,50,.16)"; g.fillRect(a, y, b - a, FXR - 1); g.strokeStyle = SEL; g.lineWidth = 1.5; g.strokeRect(a + .75, y + .75, b - a - 1.5, FXR - 2.5); }
+        else if (hot) { g.strokeStyle = "rgba(255,255,255,.7)"; g.lineWidth = 1; g.strokeRect(a + .5, y + .5, b - a - 1, FXR - 2); }
+        hits.push([e.id, a, y, b, y + FXR - 1]);
+      }
     } else if (who === "marks") {                         // the marks lane: cues as ranges on top, keys as diamonds below; editable
       g.fillStyle = "rgba(255,255,255,.12)"; g.fillRect(LABEL, y, width - LABEL, 1);
       const shape = (ref, x0, x1, yy, c, kind, text) => {
@@ -1694,7 +1725,7 @@ tipFor(lanes, (e) => {
     const r = mk.row, when = mk.table === "cues" ? `bars ${r.bar0} to ${r.bar1}` : `bar ${show.bar(r.t).toFixed(2)}, ${mmss(r.t)}`;
     return `${markKind[mk.table]} #${r.id}${mk.table === "cues" ? "  " + r.who + " " + r.category : mk.table === "joints" ? "  " + r.who + "." + r.joint : "  " + r.target}\n${when}${markLocked(id) ? "\nlocked" : ""}`;
   }
-  return ev ? `${ev.name}\n${ev.lane}${ev.who.length ? ", " + ev.who.join(" + ") : ""}\nbars ${show.bar(ev.t0).toFixed(1)} to ${show.bar(ev.t1).toFixed(1)}  ${mmss(ev.t0)} to ${mmss(ev.t1)}` : "";
+  return ev ? `${ev.name}\n${ev.fx ? "lit, " + ev.count + " fixtures" : ev.lane}${ev.who.length ? ", " + ev.who.join(" + ") : ""}\nbars ${show.bar(ev.t0).toFixed(1)} to ${show.bar(ev.t1).toFixed(1)}  ${mmss(ev.t0)} to ${mmss(ev.t1)}` : "";
 });
 
 // ---------------------------------------------------------------- shows and the main loop
@@ -1717,7 +1748,7 @@ async function openShow(id) {
   for (const p of show.performers) ui.lanes[p.id] = pack(show.events.filter((e) => e.who.includes(p.id)));
   for (const l of ui.wideLanes) ui.lanes["lane:" + l] = pack(show.events.filter((e) => !e.who.length && e.lane === l));
   const ids = C.entryIds(show.events);                  // ev:<lane|t0|t1|who> for every generated entry
-  ui.idOf = new Map(show.events.map((e, i) => [e, ids[i]])); ui.byId = new Map(show.events.map((e, i) => [ids[i], e])); ui.evHover = null; ui.press = null; ui.marquee = null;
+  ui.idOf = new Map(show.events.map((e, i) => [e, ids[i]])); ui.byId = new Map(show.events.map((e, i) => [ids[i], e])); ui.evHover = null; ui.press = null; ui.marquee = null; fxRuns.clear();
   const held = localStorage.getItem(store(id));
   doc = held ? M.loads(held, id, show.clock()) : M.newDoc(id, show.clock());
   buildModel(false);                                    // the model: tree, then what this show remembers, then nothing selected
