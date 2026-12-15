@@ -1020,7 +1020,7 @@ if (matchMedia("(pointer: coarse)").matches) $("picker").removeAttribute("accept
 async function start() {
   if (!("DecompressionStream" in window)) { setText($("barline"), "This browser is too old: use Safari 16.4 or later, or a current Chrome or Firefox."); return; }
   shows = await (await fetch("data/shows.json")).json();
-  $("shows").replaceChildren(...shows.map((s) => { const b = button(s.title, () => openShow(s.id)); b.dataset.id = s.id; return b; }));
+  $("shows").replaceChildren(...shows.map((s) => { const b = button(s.title, async () => { if (!show || show.id !== s.id) await openShow(s.id); if (!app.playing) play(); }); b.dataset.id = s.id; return b; }));
   await openDb();
   requestAnimationFrame(tick);
   const wanted = location.hash.slice(1);
