@@ -50,7 +50,8 @@ class Show {
     const dir = `data/${id}/`;
     const meta = await (await fetch(dir + "meta.json")).json();
     Object.assign(s, meta, { id, title, dir, duration: meta.frames / meta.fps });
-    [s.motion, s.cam] = await Promise.all([fetchHalf(dir + "motion.bin.gz"), fetchHalf(dir + "cam.bin.gz")]);
+    [s.motion, s.cam, s.act] = await Promise.all([fetchHalf(dir + "motion.bin.gz"), fetchHalf(dir + "cam.bin.gz"),
+      meta.activity ? fetchHalf(dir + "activity.bin.gz").catch(() => null) : null]);
     s.chunks = new Map();
     s.lastFix = null;
     await s.want(0);
@@ -62,6 +63,8 @@ class Show {
     const v = [F16[this.motion[o]], F16[this.motion[o + n]], F16[this.motion[o + 2 * n]]];
     return Number.isNaN(v[0] + v[1] + v[2]) ? null : v;
   }
+  // what fixture group g does at frame k: 0 lit share, 1 brightness, 2-4 colour, 5 aim speed, 6 onset
+  act1(g, c, k) { return F16[this.act[(g * 7 + c) * this.frames + k]]; }
   camera(t) { const k = this.frameAt(t); return [0, 1, 2, 3, 4, 5, 6].map((i) => F16[this.cam[i * this.frames + k]]); }
   want(n) {                                           // fetch a 10 s block of fixtures, keeping the last few
     if (n < 0 || n * this.chunk >= this.frames) return null;
@@ -895,9 +898,10 @@ for (const b of document.querySelectorAll("[data-view]")) b.onclick = () => {
 };
 for (const b of document.querySelectorAll("[data-mode]")) b.onclick = () => setMode(b.dataset.mode);
 $("callouts").onchange = dirty;
+$("fxlanes").onchange = dirty;
 
 // ---------------------------------------------------------------- timeline
-const lanes = $("lanes"), lanesBox = $("lanesbox"), ROW = 19, LABEL = 110;
+const lanes = $("lanes"), lanesBox = $("lanesbox"), ROW = 19, FXR = 15, LABEL = 110;
 function pack(events, deepest = 4) {                   // overlapping events of a row get their own sub-rows
   const ends = [], placed = [];
   for (const e of [...events].sort((a, b) => a.t0 - b.t0 || (a.lane !== "motif") - (b.lane !== "motif"))) {
@@ -915,8 +919,9 @@ function span() {
 }
 function drawLanes() {
   const rows = [["sections", null], ...ui.wideLanes.map((l) => [l, "lane:" + l])];
+  if (show.act && $("fxlanes").checked) show.activity.forEach((a, g) => { if (a.on && ui.groupOn[a.name]) rows.push([`${a.name} x${a.n}`, "fx:" + g]); });
   show.performers.forEach((p, i) => { if (ui.visible[i] && (!ui.chosen.size || ui.chosen.has(i))) rows.push([p.name, p.id]); });
-  const heights = rows.map(([, who]) => who ? ROW * ui.lanes[who][1] : ROW);
+  const heights = rows.map(([, who]) => !who ? ROW : who.startsWith("fx:") ? FXR : ROW * ui.lanes[who][1]);
   const height = Math.max(heights.reduce((a, b) => a + b, 0) + ROW, lanesBox.clientHeight);
   lanes.style.height = height + "px";
   const [g, width] = fit(lanes, height);
@@ -938,10 +943,25 @@ function drawLanes() {
   };
   let y = 0;
   rows.forEach(([, who], n) => {
-    if (who === null) for (const x of show.sections) box(y, show.timeOfBar(x.bar0), show.timeOfBar(x.bar1), [.6, .6, .7], x.name);
+    if (who && who.startsWith("fx:")) {
+      const gi = +who.slice(3), k0 = (t) => clamp(Math.round(t * show.fps), 0, show.frames - 1), wpx = width - LABEL, hmax = FXR - 3;
+      g.fillStyle = "rgba(255,255,255,.06)"; g.fillRect(LABEL, y, wpx, FXR - 1);
+      for (let xp = 0; xp < wpx; xp += 2) {
+        const k = k0(start + (xp + 1) / wpx * seconds), frac = show.act1(gi, 0, k);
+        if (frac > .002) {
+          const r = show.act1(gi, 2, k), gr = show.act1(gi, 3, k), bl = show.act1(gi, 4, k), m = Math.max(r, gr, bl, 1e-3);
+          g.fillStyle = `rgba(${Math.round(255 * r / m)},${Math.round(255 * gr / m)},${Math.round(255 * bl / m)},${.3 + .6 * Math.min(1, frac * 2)})`;
+          const h = Math.max(2, Math.min(1, show.act1(gi, 1, k)) * hmax);
+          g.fillRect(LABEL + xp, y + FXR - 2 - h, 2, h);
+        }
+        const mv = show.act1(gi, 5, k);
+        if (mv > .2) { g.fillStyle = `rgba(255,255,255,${Math.min(.8, mv / 6)})`; g.fillRect(LABEL + xp, y, 2, 2); }
+        if (show.act1(gi, 6, k) > .5) { g.fillStyle = "rgba(255,255,255,.85)"; g.fillRect(LABEL + xp, y + 2, 1, FXR - 4); }
+      }
+    } else if (who === null) for (const x of show.sections) box(y, show.timeOfBar(x.bar0), show.timeOfBar(x.bar1), [.6, .6, .7], x.name);
     else {
-      for (const [e, s] of ui.lanes[who][0]) box(y + s * ROW, e.t0, e.t1, LANE_COLORS[e.lane] || [1, 1, 1], e.name);
-      if (!who.startsWith("lane:")) {
+      if (!who.startsWith("fx:")) for (const [e, s] of ui.lanes[who][0]) box(y + s * ROW, e.t0, e.t1, LANE_COLORS[e.lane] || [1, 1, 1], e.name);
+      if (!who.startsWith("lane:") && !who.startsWith("fx:")) {
         g.fillStyle = "rgba(255,255,255,.8)";
         for (const x of show.transitions) if (x.who === who && x.t1 >= start && x.t0 <= start + seconds)
           g.fillRect(px(x.t0), y + heights[n] - 4, Math.max(px(x.t1) - px(x.t0), 2), 3);
@@ -953,7 +973,7 @@ function drawLanes() {
   g.fillStyle = "rgb(255,216,50)"; g.fillRect(px(app.t) - 1, 0, 2, height);
   g.restore();
   y = 0;
-  rows.forEach(([label], n) => { g.fillStyle = "rgba(255,255,255,.8)"; g.fillText(label, 8, y + 14); y += heights[n]; });
+  rows.forEach(([label, who], n) => { g.fillStyle = "rgba(255,255,255,.8)"; g.fillText(label, 8, y + (who && who.startsWith("fx:") ? 12 : 14)); y += heights[n]; });
 }
 function scrub(e) {
   const r = lanes.getBoundingClientRect(), [start, seconds] = span();
