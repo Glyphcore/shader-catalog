@@ -1065,6 +1065,7 @@ function setFlags(next, label) {                       // solo / hide / lock: on
 }
 function afterFlags() { mdl.v.flags++; place(); panels(); lists(); dirty(); treeUi.render(); chip(); saveUiSoon(); histButtons(); }
 function applyState(st, sel) {                         // a history step: solo / hide / lock (f) or the marks tables (m); sel = the selection the step carried
+  if (st.ln !== undefined) LN.restore(st.ln);                 // the extra tracks, clips and folders (lanes_ui.js)
   if (st.tr !== undefined) TK.restore(st.tr);                 // the DAW tracks (tracks_ui.js)
   if (st.m !== undefined) {
     restoreMarks(st.m); lastSnap = st.m; keepMarks();
@@ -1384,6 +1385,8 @@ function pack(events, deepest = 4) {                   // overlapping events of 
   return [placed, Math.max(1, ends.length)];
 }
 function span() {
+  const fixed = LN.viewWindow();                       // the Clip view fixes the window to a clip's range
+  if (fixed) return fixed;
   const seconds = app.spanBars * 240 / show.bpm;
   const start = ui.scrubStart ?? Math.max(0, Math.min(app.t - seconds * .35, show.duration - seconds));
   return [start, seconds];
@@ -1414,6 +1417,7 @@ function drawRuler() {
       if (barPx * every >= 60) { g.fillStyle = "rgba(255,255,255,.4)"; g.fillText(mmss(show.timeOfBar(b)), x + 3, 20); }
     }
   }
+  LN.rulerDraw(g, px, RULER, width);                         // clip bars and the windows of the loupe tracks
   const hx = px(app.t);
   if (ui.markDrag && ui.markDrag.guide !== undefined) { g.fillStyle = "#8fb3ff"; g.fillRect(Math.round(px(ui.markDrag.guide)), 0, 1, RULER); }
   g.fillStyle = SEL; g.fillRect(Math.round(hx) - 1, 0, 2, RULER);
@@ -1477,11 +1481,13 @@ function fxStrip(start, seconds, wpx, dpr) {
   return laneFx;
 }
 function drawLanes() {
+  if (LN.drawView()) return;                                 // the Clips view paints the whole canvas itself
   const R = resolved(), rows = [["sections", null], ...ui.wideLanes.map((l) => [l, "lane:" + l]), ["marks", "marks", false, [1, 1, 1], null]];
+  LN.beginFrame(); rows.push(...LN.rows());                  // the extra tracks (annotation, loupe, folders) sit under the marks row
   if (show.act && $("fxlanes").checked) show.activity.forEach((a, g) => { if (a.on) rows.push([`${a.name} x${a.n}`, "fx:" + g, !R.group[a.name], [1, 1, 1], "grp:" + a.name]); });
   show.performers.forEach((p, i) => rows.push([p.name, p.id, !R.perf[i], p.color, "perf:" + p.id]));
   laneFx.rows = rows.filter(([, who, hidden]) => who && who.startsWith("fx:") && !hidden).map(([, who]) => +who.slice(3));
-  const heights = rows.map(([, who, hidden]) => hidden ? STUB : !who ? ROW : who === "marks" ? ROW * 2 : who.startsWith("fx:") ? FXR : ROW * ui.lanes[who][1]);
+  const heights = rows.map(([, who, hidden]) => hidden ? STUB : !who ? ROW : who === "marks" ? ROW * 2 : LN.owns(who) ? LN.heightOf(who) : who.startsWith("fx:") ? FXR : ROW * ui.lanes[who][1]);
   const height = Math.max(heights.reduce((a, b) => a + b, 0) + 4, lanesBox.clientHeight - RULER);
   lanes.style.height = height + "px";
   const [g, width] = fit(lanes, height);
@@ -1509,6 +1515,7 @@ function drawLanes() {
   rows.forEach(([, who, hidden, color, ref], n) => {
     heads.push([y, y + heights[n], ref || null]);
     if (hidden) { g.fillStyle = rgba(color, .55); g.fillRect(LABEL, y, width - LABEL, 1); }
+    else if (LN.owns(who)) LN.drawRow(g, who, y, heights[n], { width, start, seconds, px });
     else if (who && who.startsWith("fx:")) {            // the fixture activity lanes are a cached strip: only a blit per frame
       const wpx = width - LABEL, n = laneFx.rows.indexOf(+who.slice(3)), dpr = window.devicePixelRatio || 1;
       const strip = fxStrip(start, seconds, wpx, dpr);
@@ -1595,6 +1602,7 @@ function drawLanes() {
     y += heights[n];
   });
   ui.hits = hits; ui.heads = heads;
+  LN.decor(g, width);                                        // grips, names and resize edges of the extra tracks
 }
 // ---- the ruler scrubs; lanes select. Nothing in the lane area moves the playhead.
 const scrubAt = (e) => {
@@ -1731,7 +1739,9 @@ $("settime").onclick = () => setAtPlayhead($("stackmarks").checked);
 lanes.addEventListener("pointerup", (e) => endPress(e, false));
 lanes.addEventListener("pointercancel", (e) => endPress(e, true));
 lanes.addEventListener("pointerleave", () => { if (ui.evHover) { ui.evHover = null; dirty(); } });
-CM.register("#lanes", (el, ev) => LN.menuAt(ev));            // the lanes canvas: lanes_ui.js hit-tests ev.clientX / clientY and returns the menu of what is there
+CM.register("#lanes", (el, ev) => LN.menuAt(ev));
+CM.register("#ruler", (el, ev) => LN.menuAtRuler(ev));                      // clip bars and loupe windows in the ruler
+CM.register("#tracksbox", () => LN.menuNew());                              // the audio tracks panel also offers the new-track section            // the lanes canvas: lanes_ui.js hit-tests ev.clientX / clientY and returns the menu of what is there
 lanesBox.addEventListener("scroll", dirty);
 // the marquee scrolls the rows when the pointer sits at the top or bottom edge of the lane area (up to 600 px/s)
 function marqueeScroll(dt) {
@@ -1742,6 +1752,8 @@ function marqueeScroll(dt) {
   if (d) { lanesBox.scrollTop += clamp(d, -1, 1) * 600 * dt; applyMarquee(m); dirty(); }
 }
 tipFor(lanes, (e) => {
+  const own = LN.tip(e);
+  if (own) return own;
   const r = lanes.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
   if (ui.press || x < LABEL) return "";
   const id = entryAt(x, y), ev = id && ui.byId.get(id), mk = id && C.isMarkRef(id) && markOf(id);
@@ -1803,7 +1815,7 @@ function tick(now) {
       dirty();
     }
     if (ui.marquee) marqueeScroll(dt);
-    TK.frame();                                          // the extra audio tracks follow the playhead
+    TK.frame(); LN.frame();                              // the extra audio tracks follow the playhead; the extra tracks read the marks doc
     if (ui.flash && performance.now() > ui.flash.until) { ui.flash = null; dirty(); }
     if (hoverAt && !ui.drag && fingers.size === 0) {   // one hover pick per frame, from the cached screen positions
       const it = pick(hoverAt[0], hoverAt[1], 11, true);
@@ -1865,9 +1877,11 @@ function measurePick(n = 300) {
 }
 initTips();
 LS.init({ scene, get cam() { return cam; }, view, app, mdl, C, M, get show() { return show; }, get doc() { return doc; }, dirty, stop, changed, setSel, resolved });
+LN.init({ show: () => show, getDoc: () => doc, app, span, LABEL, RULER, fit, dirty, status, announce, history: () => mdl.history, histButtons, keep: () => keepMarks(),
+  lanes, ruler, lanesBox, seek, stop, ui, rgba, laneColor: (l) => LANE_COLORS[l] || [1, 1, 1] });
 TK.init({ show: () => show, getDoc: () => doc, app, audio, span, LABEL, fit, clock: () => show.clock(), dirty, status, announce, phone,
   history: () => mdl.history, histButtons, keep: () => keepMarks(), files: () => files, soundOn: () => $("sound").checked,
   songFile: () => files.find((f) => f.key === audio.dataset.key && f.type === "audio") || null }).catch((e) => console.error(e));
 window.choreo = { app, view, ui, get show() { return show; }, get doc() { return doc; }, select, project, dirty,
   model: mdl, core: C, tree: treeUi, setSel, setHover, hoverListeners, setFlags, undo, redo, frameRefs, toggleSheet, pick, pickAt,
-  measurePick, saveUiNow, perf, tracks: TK, cm: CM };
+  measurePick, saveUiNow, perf, tracks: TK, lanes: LN, cm: CM };
