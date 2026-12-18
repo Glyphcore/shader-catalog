@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glyph lab</title>
+<style>
+:root{--bg:#0e1013;--p1:#14171b;--p2:#1a1e23;--p3:#21262c;--line:#262b32;--line2:#353c47;--tx:#dadde3;--dim:#8d95a2;--dim2:#5f6773;
+  --acc:#6ea8fe;--add:#46c9a6;--sub:#ff7b72;--and:#f0b548;--hl:#ff5ea8;--ok:#7ee787;--err:#ff6b6b;--mono:ui-monospace,"Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--tx);font:13px/1.35 system-ui,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:var(--p3);border:1px solid var(--line2);border-radius:5px;padding:3px 9px;cursor:pointer;transition:background .12s,border-color .12s}
+button:hover:not(:disabled){background:#2a3038;border-color:#465060}
+button:active:not(:disabled){background:#333b45}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button.on{background:#27405f;border-color:var(--acc)}
+button.ghost{background:transparent;border-color:transparent;color:var(--dim)}
+button.ghost:hover:not(:disabled){color:var(--tx);background:var(--p3)}
+button.pri{background:#2b4f80;border-color:#4f86c6}
+input[type=text],input[type=number],select,textarea{background:#0f1215;border:1px solid var(--line2);border-radius:4px;padding:3px 6px;min-width:0}
+input[type=text]:focus,select:focus,textarea:focus{border-color:var(--acc);outline:none}
+.mono{font-family:var(--mono);font-size:12px}
+.dim{color:var(--dim)} .dim2{color:var(--dim2)}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#2c333c;border-radius:4px}::-webkit-scrollbar-thumb:hover{background:#3b4450}::-webkit-scrollbar-track{background:transparent}
+
+#app{display:grid;grid-template-rows:42px 1fr;height:100%}
+header{display:flex;align-items:center;gap:6px;padding:0 12px;background:var(--p1);border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+header .logo{font-weight:650;letter-spacing:.02em;margin-right:6px}
+header .sp{flex:1}
+#saveState{font-size:11.5px;margin:0 6px}
+main{display:grid;grid-template-columns:292px minmax(380px,1fr) 400px;min-height:0}
+.left,.centre,#right{min-height:0;min-width:0;border-right:1px solid var(--line)}
+#right{border-right:0;display:grid;grid-template-rows:minmax(120px,var(--inspH,60fr)) 6px minmax(120px,var(--parH,40fr))}
+.left{display:flex;flex-direction:column;background:var(--p1)}
+.card{padding:8px 12px;border-bottom:1px solid var(--line)}
+.card h3,.pane h3{margin:0 0 6px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);display:flex;align-items:center;gap:6px}
+.card h3 .sp,.pane h3 .sp{flex:1}
+#txt{width:100%;font-size:14px;padding:5px 8px}
+.trow{display:flex;align-items:center;gap:8px;margin:6px 0 4px;color:var(--dim);font-size:11.5px}
+.trow input[type=range]{flex:1}
+#textWrap{background:var(--bg);border:1px solid var(--line);border-radius:6px;overflow:hidden;max-height:300px;overflow-y:auto}
+#textCv{display:block;width:100%}
+#gridCard{flex:1;min-height:0;display:flex;flex-direction:column;border-bottom:0}
+#grid{position:relative;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:4px;padding:2px;align-content:start}
+.gc{position:relative;padding:0;height:56px;background:var(--bg);border:1px solid var(--line);border-radius:5px;display:flex;align-items:center;justify-content:center}
+.gc canvas{width:40px;height:50px}
+.gc .k{position:absolute;left:3px;top:1px;font-size:9.5px;color:var(--dim2);font-family:var(--mono)}
+.gc .rf{position:absolute;right:3px;top:1px;font-size:9px;color:var(--dim2)}
+.gc.cur{border-color:var(--acc);background:#16222f}
+.gc.used{border-color:var(--hl);box-shadow:inset 0 0 0 1px var(--hl)}
+.gc.bad{border-style:dashed;border-color:var(--err)}
+
+.centre{display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg)}
+#tbar{display:flex;align-items:center;gap:5px;padding:6px 10px;background:var(--p1);border-bottom:1px solid var(--line);flex-wrap:wrap}
+#tbar .gl{font-size:15px;font-weight:600;min-width:2ch;text-align:center}
+#tbar .sep{width:1px;height:18px;background:var(--line2);margin:0 4px}
+#tbar select{padding:2px 4px}
+#tbar .edit{display:contents}
+#stage{position:relative;min-height:160px;overflow:hidden}
+#main{position:absolute;inset:0;width:100%;height:100%;touch-action:none;outline:none}
+#stageMsg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;color:var(--dim);pointer-events:none;max-width:360px}
+#stageMsg button{pointer-events:auto;margin-top:8px}
+#rows{display:flex;gap:8px;padding:8px 10px;background:var(--p1);border-top:1px solid var(--line);overflow-x:auto}
+.cell{flex:0 0 auto;width:178px}
+.cell .hd{display:flex;align-items:center;gap:6px;margin-bottom:3px;font-size:11.5px}
+.cell .hd b{font-weight:600;text-transform:uppercase;letter-spacing:.06em;font-size:10.5px;color:var(--dim)}
+.cell canvas{display:block;width:178px;height:150px;background:var(--bg);border:1px solid var(--line);border-radius:5px;cursor:pointer}
+.cell input{width:100%;margin-top:3px;font-family:var(--mono);font-size:11px}
+.cell input.bad{border-color:var(--err);color:var(--err)}
+
+.pane{overflow:auto;background:var(--p1);min-height:0}
+#insp{padding:0 0 12px}
+#insp .card,#params .card{border-bottom:1px solid var(--line)}
+#split{background:var(--line);cursor:row-resize;position:relative}
+#split:hover,#split.drag{background:var(--acc)}
+#params{display:flex;flex-direction:column;overflow:hidden}
+#paramHead{padding:8px 12px 6px;border-bottom:1px solid var(--line);flex:0 0 auto}
+#paramList{flex:1;overflow-y:auto;padding:2px 0}
+#where{flex:0 0 auto;max-height:42%;overflow:auto;border-top:1px solid var(--line);background:var(--p2)}
+.pg{padding:8px 12px 2px;font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim2)}
+.pr{display:grid;grid-template-columns:40px 1fr 60px 30px 20px;align-items:center;gap:6px;padding:1px 12px 1px 9px;border-left:3px solid transparent;min-height:26px}
+.pr:hover{background:#181c21}
+.pr.hl{background:#2a1626;border-left-color:var(--hl)}
+.pr .nm{font-family:var(--mono);font-weight:600;cursor:pointer;padding:1px 3px;border-radius:3px;overflow:hidden;text-overflow:ellipsis}
+.pr .nm:hover{background:var(--p3)}
+.pr input[type=range]{width:100%;margin:0}
+.pr input.num{width:100%;text-align:right;font-family:var(--mono);font-size:12px;padding:2px 4px}
+.pr .use{font-size:11px;color:var(--dim);text-align:right;cursor:pointer}
+.pr .lab{grid-column:2/6;font-size:11px;color:var(--dim);margin-top:-3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pr.odd .nm{color:var(--and)}
+.pdet{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:4px 6px;align-items:center;padding:4px 12px 8px 14px;background:var(--p2);font-size:11.5px;border-left:3px solid var(--line2)}
+.pdet .wide{grid-column:2/5}
+.pdet .btns{grid-column:1/5;display:flex;gap:6px;flex-wrap:wrap}
+input[type=range]{accent-color:var(--acc);height:16px}
+.chip{display:inline-flex;align-items:center;gap:3px;font-family:var(--mono);font-size:11px;padding:0 5px;border-radius:9px;border:1px solid;line-height:16px;cursor:pointer;white-space:nowrap}
+.chip.n{color:var(--dim);border-color:var(--line2);cursor:default}
+.chip.hl{box-shadow:0 0 0 1.5px var(--hl)}
+.fld{display:grid;grid-template-columns:30px 1fr;gap:0 6px;align-items:center;margin:3px 0}
+.fld label{color:var(--dim);font-size:11.5px;font-family:var(--mono)}
+.fld .in{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.fld input{flex:1 1 96px;min-width:0;font-family:var(--mono);font-size:12px}
+.fld input.err{border-color:var(--err);color:var(--err);background:#1c1012}
+.fld .sub{display:flex;gap:4px;align-items:center;font-size:11px;color:var(--dim);white-space:nowrap}
+.fld .sub.e{flex-basis:100%;white-space:normal}
+.fld .sub .msg,.fld .sub.msg{color:var(--err)}
+.fld .bind{padding:0 5px;font-size:11px;line-height:20px}
+.fld.hlf input{border-color:var(--hl)}
+.fld.cur input{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.row{display:flex;align-items:center;gap:6px;margin:3px 0;flex-wrap:wrap}
+.seg{display:inline-flex}.seg button{border-radius:0;margin-left:-1px}.seg button:first-child{border-radius:5px 0 0 5px;margin:0}.seg button:last-child{border-radius:0 5px 5px 0}
+.ops{margin:2px 0;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.op{display:flex;align-items:center;gap:7px;padding:3px 8px;cursor:pointer;border-bottom:1px solid var(--line);background:var(--bg)}
+.op:last-child{border-bottom:0}
+.op:hover{background:#15191e}
+.op.sel{background:#16253a}
+.op .t{font-family:var(--mono);font-size:10.5px;width:26px;text-align:center;border-radius:3px;padding:0 2px;border:1px solid}
+.t.add{color:var(--add);border-color:#245f50}.t.sub{color:var(--sub);border-color:#6a3a38}.t.and{color:var(--and);border-color:#6a5420}
+.op .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.op .u{font-size:10.5px;color:var(--hl)}
+.cd{position:relative;width:176px;height:112px;margin:8px auto 4px}
+.cd svg{position:absolute;inset:0;overflow:visible}
+.cd button.cr{position:absolute;padding:1px 4px;min-width:34px;font-family:var(--mono);font-size:11px;background:var(--p2);display:flex;gap:3px;align-items:center;justify-content:center}
+.cd button.cr.cur{border-color:var(--acc)}
+.cd button.cr.hlf{border-color:var(--hl)}
+.cd .tl{left:-6px;top:-6px}.cd .tr{right:-6px;top:-6px}.cd .bl{left:-6px;bottom:-6px}.cd .br{right:-6px;bottom:-6px}
+.cd small{white-space:pre;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:10px;color:var(--dim2);text-align:center;pointer-events:none}
+.empty{color:var(--dim);padding:14px 12px;font-size:12.5px}
+.empty b{color:var(--tx)}
+.wh{padding:8px 12px}
+.wh .it{display:flex;gap:6px;padding:1px 0;font-family:var(--mono);font-size:11.5px;cursor:pointer}
+.wh .it:hover{color:var(--hl)}
+.wh .g{color:var(--tx);min-width:2.2em;font-weight:600}
+#pop{position:fixed;z-index:50;width:320px;max-width:94vw;background:#1b2027;border:1px solid #475365;border-radius:8px;box-shadow:0 12px 36px #000a;padding:10px 12px 10px}
+#pop h4{margin:0 0 1px;font-size:13px}#pop .sub{color:var(--dim);font-size:11.5px;margin-bottom:6px}
+#pop .opt{display:flex;flex-direction:column;gap:2px;padding:5px 6px;border-radius:5px;border:1px solid transparent;cursor:pointer}
+#pop .opt.sel{background:#202a38;border-color:#3b5578}
+#pop .opt .hd{display:flex;align-items:center;gap:6px}
+#pop .opt .hint{color:var(--dim);font-size:11.5px;padding-left:20px;margin-top:-2px}
+#pop .resrow{margin-top:8px;min-height:16px}
+#pop .opt .bd{padding:3px 0 1px 20px;display:flex;flex-direction:column;gap:4px}
+#pop .opt input[type=text],#pop .opt select{width:100%}
+#pop .foot{display:flex;gap:6px;justify-content:flex-end;align-items:center;margin-top:6px}
+#pop .foot .msg{flex:1;color:var(--err);font-size:11.5px}
+#pop .chips{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 4px}
+#pop .chips button{font-family:var(--mono);font-size:11px;padding:0 6px}
+#pop .res{font-family:var(--mono);font-size:11.5px;color:var(--ok)}
+#toasts{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);display:flex;flex-direction:column;gap:6px;align-items:center;z-index:60;pointer-events:none}
+.toast{background:#242b34;border:1px solid #475365;border-radius:6px;padding:6px 12px;box-shadow:0 6px 18px #0008;pointer-events:auto;display:flex;gap:10px;align-items:center;max-width:80vw}
+dialog{background:#171b20;color:var(--tx);border:1px solid #475365;border-radius:10px;padding:0;max-width:640px;width:92vw}
+dialog::backdrop{background:#000a}
+dialog .in{padding:14px 18px 16px;max-height:80vh;overflow:auto}
+dialog h2{margin:0 0 8px;font-size:15px}
+dialog table{border-collapse:collapse;width:100%}
+dialog td{padding:3px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+dialog td:first-child{white-space:nowrap;font-family:var(--mono);color:var(--acc);width:34%}
+kbd{font-family:var(--mono);font-size:11px;background:var(--p3);border:1px solid var(--line2);border-radius:3px;padding:0 4px}
+
+@media (max-width:820px){
+  html,body{height:auto}
+  #app{height:auto;display:block}
+  header{position:sticky;top:0;z-index:5}
+  header .logo{display:none}
+  header .hide-s,#faceName,#saveState{display:none}
+  main{display:flex;flex-direction:column}
+  .centre{order:1;display:flex;flex-direction:column;border-right:0}
+  #stage{height:58vw;min-height:230px}
+  #rows{order:3}
+  #right{order:2;display:block;border-top:1px solid var(--line)}
+  #insp,#split,#tbar .edit{display:none}
+  #params{max-height:none;overflow:visible}
+  #paramList{overflow:visible}
+  #where{display:none}
+  .left{order:3;border-right:0}
+  #grid{grid-template-columns:repeat(auto-fill,minmax(40px,1fr))}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <b class="logo">Glyph lab</b><span id="faceName" class="dim"></span>
+    <span class="sp"></span>
+    <span id="saveState" class="dim" title="Every change is saved in this browser per face. Save JSON writes the file you copy to typeplug/faces/."></span>
+    <button id="bUndo" title="Undo (Ctrl+Z)" disabled>&#8630; Undo</button>
+    <button id="bRedo" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" disabled>&#8631; Redo</button>
+    <button id="bRevert" class="hide-s" title="Throw the browser's saved edits away and go back to the file as loaded" hidden>Revert to file</button>
+    <button id="bLoad" class="hide-s" title="Open a face JSON file (same format as typeplug/faces/*.json)">Load&hellip;</button>
+    <button id="bSave" title="Download the face as JSON; copy it to typeplug/faces/&lt;id&gt;.json">Save JSON</button>
+    <button id="bCopy" class="hide-s" title="Copy the face JSON to the clipboard">Copy JSON</button>
+    <button id="bHelp" title="Keys (?)">?</button>
+  </header>
+  <main>
+    <section class="left" id="left">
+      <div class="card" id="textCard">
+        <h3>Text <span class="sp"></span><span class="dim2" style="text-transform:none;letter-spacing:0">click a letter to edit it</span></h3>
+        <input id="txt" type="text" spellcheck="false" title="Type any text; letters the face has are drawn live. Click a letter to pick its glyph.">
+        <div class="trow">size <input id="size" type="range" min="18" max="120" value="56"><span id="sizeV" class="mono">56</span></div>
+        <div id="textWrap"><canvas id="textCv"></canvas></div>
+      </div>
+      <div class="card" id="gridCard">
+        <h3>Glyphs <span class="dim2" id="gcount" style="text-transform:none;letter-spacing:0"></span><span class="sp"></span>
+          <button id="bNewGlyph" class="ghost edit" title="New glyph: a character with an empty box list">+ new</button></h3>
+        <div id="grid"></div>
+      </div>
+    </section>
+    <section class="centre">
+      <div id="tbar">
+        <button id="bPrev" class="ghost" title="Previous glyph (PageUp or Left)">&lsaquo;</button>
+        <span class="gl" id="curGlyph"></span>
+        <button id="bNext" class="ghost" title="Next glyph (PageDown or Right)">&rsaquo;</button>
+        <span class="dim mono" id="curAdv"></span>
+        <span class="sep"></span>
+        <button id="tOut" class="on" title="Box outlines (O)">Outlines</button>
+        <button id="tIds" class="on" title="Box ids and bound expressions (I)">Labels</button>
+        <button id="tRef" class="on" title="Baseline, x-height, cap height, advance (L)">Lines</button>
+        <button id="tCmp" title="Overlay this glyph on the same glyph at another preset (C)">Compare</button>
+        <select id="cmpWith" title="Compare against" style="display:none"></select>
+        <span class="sep"></span>
+        <button id="bFit" class="ghost" title="Fit the glyph to the view (F, or double-click the empty canvas); wheel zooms, drag the empty canvas pans">Fit</button>
+        <span class="dim mono" id="zoomV"></span>
+        <span style="flex:1"></span>
+        <span class="edit">
+        <button id="bAddBox" title="Add a box (A)">+ box</button>
+        <button id="bAddPoly" title="Add a polygon: vertices bound to params (P)">+ poly</button>
+        <button id="bAddCut" title="Add a cut-out, a slot bound to g (S)">+ cut</button>
+        </span>
+      </div>
+      <div id="stage"><canvas id="main" tabindex="0"></canvas><div id="stageMsg"></div></div>
+      <div id="rows"></div>
+    </section>
+    <section id="right">
+      <div id="insp" class="pane"></div>
+      <div id="split" title="Drag to resize"></div>
+      <div id="params" class="pane">
+        <div id="paramHead"><h3 style="margin:0">Params <span class="sp"></span>
+          <button id="bAddParam" class="ghost" title="Add a param">+ param</button></h3></div>
+        <div id="paramList"></div>
+        <div id="where"></div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="pop" hidden></div>
+<div id="toasts"></div>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<dialog id="help"><div class="in">
+  <h2>Keys</h2>
+  <table>
+  <tr><td>Click</td><td>a box body selects it; a corner opens the radius binding; an edge is selected, drag it to move it</td></tr>
+  <tr><td>Drag an edge</td><td>release, then choose how it is stored: a number, a param, an expression off another edge, a new param. <kbd>Shift</kbd> fine steps, <kbd>Alt</kbd> no snapping, <kbd>Esc</kbd> puts it back</td></tr>
+  <tr><td>Wheel / drag empty</td><td>zoom / pan the glyph; <kbd>F</kbd> or double-click fits</td></tr>
+  <tr><td>Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y</td><td>undo, redo (one step per gesture)</td></tr>
+  <tr><td>A / S / P</td><td>add a box / add a cut-out / add a polygon</td></tr>
+  <tr><td>Polygon</td><td>drag a vertex (then say how to store x and y); click an edge of the selected polygon to add a vertex; select a vertex and press Delete to remove it (3 stay); Alt skips snapping</td></tr>
+  <tr><td>Ctrl+D, Delete</td><td>duplicate, delete the selected box</td></tr>
+  <tr><td>Alt+Up, Alt+Down</td><td>move the selected box earlier / later in the op order</td></tr>
+  <tr><td>1 / 2 / 3</td><td>set the op: add / sub (cut) / and (clip)</td></tr>
+  <tr><td>Tab, Shift+Tab</td><td>select the next / previous box</td></tr>
+  <tr><td>Left, Right, PageUp, PageDown</td><td>previous / next glyph</td></tr>
+  <tr><td>O, I, L, C, F</td><td>outlines, labels, lines, compare, fit</td></tr>
+  <tr><td>Esc</td><td>close the popover (put the change back), then clear the selection and the param highlight</td></tr>
+  <tr><td>Click a param name or chip</td><td>highlight every box, edge and corner bound to it, in this glyph and in the grid; the list below the params says where it is used</td></tr>
+  <tr><td>Double-click a param name</td><td>edit min, max, label, group; rename (rewrites every expression); delete (refused while used)</td></tr>
+  <tr><td>?</td><td>this sheet</td></tr>
+  </table>
+  <p class="dim">Expressions: <span class="mono">+ - * / ( )</span>, numbers, face params, and <span class="mono">min max abs clamp hypot atan2d sqrt</span>. A bad expression shows in red and the last good value stays.</p>
+  <div class="row" style="justify-content:flex-end"><button id="helpClose" class="pri">Close</button></div>
+</div></dialog>
+<script type="module" src="glyphlab.js"></script>
+</body>
+</html>
