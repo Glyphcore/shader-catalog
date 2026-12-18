@@ -1,0 +1,74 @@
+{
+ "effect": "line_fizzle",
+ "name": "line_fizzle_sliced",
+ "fps": 60,
+ "frames": 30,
+ "duration_ms": 500,
+ "size": [
+  466,
+  586
+ ],
+ "design": [
+  466,
+  586
+ ],
+ "scale": 1,
+ "pad_design_px": 4.0,
+ "params": {
+  "ahead": 0.2,
+  "bloom": 0.8,
+  "bloom_col": [
+   0.8235294117647058,
+   0.8470588235294118,
+   0.8666666666666667
+  ],
+  "body": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "clump": 5.0,
+  "core": 0.6,
+  "cycle": 0.0,
+  "dur": 0.5,
+  "ember_a": [
+   1.0,
+   0.9921568627450981,
+   0.9725490196078431
+  ],
+  "ember_b": [
+   0.7843137254901961,
+   0.8156862745098039,
+   0.8392156862745098
+  ],
+  "grain": 1.0,
+  "pad": 4.0,
+  "rim": 0.3,
+  "rise": 16.0,
+  "seed": 7.0,
+  "slice_order": 0.0,
+  "slice_spread": 0.55,
+  "slice_w": 4.7,
+  "sparks": 0.85,
+  "t0": 0.0,
+  "thick": 4.6
+ },
+ "canvas": "line_fizzle_sliced.webp",
+ "sprites": {
+  "top": {
+   "file": "line_fizzle_sliced_top.webp",
+   "x": 73,
+   "y": 66,
+   "w": 338,
+   "h": 21
+  },
+  "bottom": {
+   "file": "line_fizzle_sliced_bottom.webp",
+   "x": 59,
+   "y": 475,
+   "w": 339,
+   "h": 46
+  }
+ },
+ "note": "Place a sprite at (x, y) on the frame it was cut from. The full-canvas file already has both lines in place."
+}

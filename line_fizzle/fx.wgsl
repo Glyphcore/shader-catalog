@@ -1,9 +1,12 @@
 //! title Line fizzle: the hockey-stick lines dematerialise in place
 //! tags overlay, dissolve, sparks, alpha, frame-lines
 //! include math noise
-//! param t0 0 10 0.4 time "when the fizzle starts (s); before it the lines stand whole"
-//! param dur 0.2 6 1.2 time "how long the fizzle takes, whole to gone (s); all of it at once"
+//! param t0 0 10 0.0 time "when the fizzle starts (s); before it the lines stand whole"
+//! param dur 0.1 6 0.5 time "how long the whole animation takes, whole to gone (s)"
 //! param core 0 1 0.6 look "how much the dissolve goes from the middle of the stroke out to its upper and lower edges (0 = pure grain everywhere at once, 1 = a clean thinning from the centre line out)"
+//! param slice_w 0 120 0 time "lateral slices: their width along the line (px). 0 = the whole line goes at once; above 0 each slice has its own start time and length"
+//! param slice_spread 0 0.9 0.55 time "slices: how much of dur their start times are spread over (the rest of it is one slice's own fizzle)"
+//! param slice_order 0 1 0 time "slices: 0 = random order, 1 = left to right"
 //! param cycle 0 30 0 time "repeat every N seconds, lines back whole at the start (0 = once, then they stay gone)"
 //! param thick 1 12 4.6 look "stroke thickness (px)"
 //! param pad 0 16 4 look "padding round the lines that sparks may use (px); nothing is ever drawn further out"
@@ -16,16 +19,16 @@
 //! param bloom 0 2 0.8 look "bloom: glow round the lines, swelling as they break up; it lives inside the padding, so its reach is pad (0 = none)"
 //! param seed 0 999 7 look "seed of the grain and the sparks"
 //! color body #ffffff look "the line's colour (display colour)"
-//! color bloom_col #a8e4ff look "bloom colour"
-//! color ember_a #fffbe8 look "hot edge"
-//! color ember_b #4cc4ff look "cooling embers and sparks"
+//! color bloom_col #d2d8dd look "bloom colour"
+//! color ember_a #fffdf8 look "hot edge"
+//! color ember_b #c8d0d6 look "cooling embers and sparks"
 //! pass final
 //! view color final "straight (not premultiplied) colour, for export"
 //! view matte final "alpha, for export"
 //! view sdf final "signed distance to the lines (blue inside, red outside)"
 //! view core final "the order across the stroke: 0 the centre line (goes first) .. 1 the edges (go last)"
 //! view preview final "colour over a backdrop (display colour, no tone map)"
-//! note Two lines taken from the reference graphic (466x586 px): each a horizontal run and a 45 degree arm (the hockey stick). Every point of both lines dematerialises at the same moment: no front travels along them. Across the stroke the middle goes first and the upper and lower edges last; the line breaks into grains, burns at the edge and goes out, throwing sparks into a padding of pad px. Export with fx/line_fizzle/render_webp.py (colour and alpha views, assembled into RGBA).
+//! note (500 ms by default; slice_w > 0 gives the sliced version: lateral slices, each its own start and length.) Two lines taken from the reference graphic (466x586 px): each a horizontal run and a 45 degree arm (the hockey stick). Every point of both lines dematerialises at the same moment: no front travels along them. Across the stroke the middle goes first and the upper and lower edges last; the line breaks into grains, burns at the edge and goes out, throwing sparks into a padding of pad px. Export with fx/line_fizzle/render_webp.py (colour and alpha views, assembled into RGBA).
 
 const DW = 466.0;                 // the design frame (the reference graphic's pixels); everything below is in these units
 const DH = 586.0;
@@ -64,7 +67,18 @@ fn fizzle(D: vec2f, px: f32) -> R {
   var T = F.time;
   if (P.cycle > 0.01) { T = T % P.cycle; }
   let tn = (T - P.t0) / P.dur;
-  let q = sat(tn);                                                       // 0 whole .. 1 gone: the same moment for every point of both lines
+  var qt = tn;                                                           // 0 whole .. 1 gone: the same moment for every point of both lines...
+  if (P.slice_w > 0.5) {                                                 // ...or, in slices along the line, each slice on its own schedule
+    let jag = (h21(floor(D / P.grain) + vec2f(9.0, 4.0)) - 0.5) * P.slice_w * 0.3;      // a ragged seam, so neighbours overlap a little
+    let si = floor((D.x + jag - 56.0) / P.slice_w);
+    let ln_ = select(0.0, 1.0, D.y > 293.0);                             // the top and bottom lines each have their own schedule
+    let hs = h21(vec2f(si, ln_ * 31.0 + P.seed * 2.0 + 0.5));
+    let xn = sat((si * P.slice_w) / 340.0);
+    let st = mix(hs, xn, P.slice_order) * P.slice_spread;                // when this slice starts (share of dur)
+    let ln = max(1.0 - P.slice_spread, 0.08) * (0.75 + 0.5 * h21(vec2f(si, 77.0 + ln_)));   // how long it takes
+    qt = (tn - st) / ln;
+  }
+  let q = sat(qt);
   let sd0 = vec2f(P.seed * 7.13, P.seed * 3.71);
   // the dissolve threshold field: single grains over soft clumps
   let g = floor(D / P.grain);

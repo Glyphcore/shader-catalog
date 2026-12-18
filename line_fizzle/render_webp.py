@@ -3,7 +3,8 @@
 The viewer draws opaque pictures, so transparency is made from two views of the same frame: `color` (straight colour) and `matte` (alpha).
 They are joined into RGBA here. Nothing in the shader is baked to a backdrop, so the result lays over any picture.
 
-  python render_webp.py OUTDIR                              466x586, 30 fps, 3.2 s: PNG frames, line_fizzle.webp, top/bottom sprites
+  python render_webp.py OUTDIR                              466x586, 60 fps, the effect's own t0 + dur (0.5 s): PNG frames, line_fizzle.webp, top/bottom sprites
+  python render_webp.py OUTDIR --name line_fizzle_sliced --set slice_w=14     the sliced version: every file is named line_fizzle_sliced*
   python render_webp.py OUTDIR --scale 2                    932x1172 (the design is 466x586 px; the padding stays 4 design px = 8 px)
   python render_webp.py OUTDIR --set dur=1.2 --set sparks=0.8
   python render_webp.py OUTDIR --backdrop some.png          also an mp4 of the effect laid over that picture (checking only)
@@ -31,8 +32,9 @@ LINES = {"top": (77, 70, 407, 83), "bottom": (63, 479, 394, 517)}
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
-    ap.add_argument("--fps", type=int, default=30)
-    ap.add_argument("--seconds", type=float, default=3.2)
+    ap.add_argument("--fps", type=int, default=60)
+    ap.add_argument("--seconds", type=float, default=0.0, help="length of the clip (0 = the effect's t0 + dur)")
+    ap.add_argument("--name", default="line_fizzle", help="base name of every file written")
     ap.add_argument("--scale", type=int, default=1)
     ap.add_argument("--set", action="append", default=[], metavar="k=v")
     ap.add_argument("--pad", type=float, default=4.0, help="sprite padding round each line (design px)")
@@ -52,7 +54,7 @@ def main():
         base[k] = float(v)
     index = {v[0]: i + 1 for i, v in enumerate(off.fx.views)}
     mask = off.fx.layer_mask()
-    n = int(round(a.seconds * a.fps))
+    n = int(round((a.seconds or base["t0"] + base["dur"]) * a.fps))
     frames = []
     for i in range(n):
         t = i / a.fps
@@ -63,31 +65,32 @@ def main():
         im = Image.fromarray(rgba, "RGBA")
         frames.append(im)
         if not a.no_frames:
-            im.save(os.path.join(fdir, "line_fizzle_%04d.png" % i))
-    dur_ms = int(round(1000.0 / a.fps))
+            im.save(os.path.join(fdir, "%s_%04d.png" % (a.name, i)))
+    dur_ms = [int(round((i + 1) * 1000.0 / a.fps)) - int(round(i * 1000.0 / a.fps)) for i in range(n)]      # whole ms that add up to the clip length
 
     def webp(path, ims):
-        ims[0].save(path, format="WEBP", save_all=True, append_images=ims[1:], duration=dur_ms, loop=a.loop,
+        ims[0].save(path, format="WEBP", save_all=True, append_images=ims[1:], duration=dur_ms[:len(ims)], loop=a.loop,
                     lossless=True, exact=True, method=6)
 
-    webp(os.path.join(a.out, "line_fizzle.webp"), frames)
+    webp(os.path.join(a.out, a.name + ".webp"), frames)
     sprites = {}
     for name, (x0, y0, x1, y1) in LINES.items():                       # one sprite sheet per line, cut with the padding
         p = int(np.ceil(a.pad * a.scale))
         box = (max(0, x0 * a.scale - p), max(0, y0 * a.scale - p), min(size[0], x1 * a.scale + p), min(size[1], y1 * a.scale + p))
-        webp(os.path.join(a.out, "line_fizzle_%s.webp" % name), [f.crop(box) for f in frames])
-        sprites[name] = dict(file="line_fizzle_%s.webp" % name, x=box[0], y=box[1], w=box[2] - box[0], h=box[3] - box[1])
-    with open(os.path.join(a.out, "line_fizzle.json"), "w", encoding="utf-8") as f:
-        json.dump(dict(effect="line_fizzle", fps=a.fps, frames=n, size=list(size), design=list(DESIGN), scale=a.scale, pad_design_px=a.pad,
-                       params={k: base[k] for k in sorted(base)}, canvas="line_fizzle.webp", sprites=sprites,
+        webp(os.path.join(a.out, "%s_%s.webp" % (a.name, name)), [f.crop(box) for f in frames])
+        sprites[name] = dict(file="%s_%s.webp" % (a.name, name), x=box[0], y=box[1], w=box[2] - box[0], h=box[3] - box[1])
+    with open(os.path.join(a.out, a.name + ".json"), "w", encoding="utf-8") as f:
+        json.dump(dict(effect="line_fizzle", name=a.name, fps=a.fps, frames=n, duration_ms=int(sum(dur_ms)), size=list(size), design=list(DESIGN), scale=a.scale, pad_design_px=a.pad,
+                       params={k: base[k] for k in sorted(base)}, canvas=a.name + ".webp", sprites=sprites,
                        note="Place a sprite at (x, y) on the frame it was cut from. The full-canvas file already has both lines in place."),
                   f, indent=1)
     if a.backdrop:
         bg = Image.open(a.backdrop).convert("RGB").resize(size, Image.LANCZOS)
         ff = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % size, "-r", str(a.fps),
                                "-i", "-", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-                               os.path.join(a.out, "preview_over_backdrop.mp4")], stdin=subprocess.PIPE)
-        for f in frames:
+                               os.path.join(a.out, a.name + "_preview_over_backdrop.mp4")], stdin=subprocess.PIPE)
+        hold = [frames[0]] * int(0.4 * a.fps) + frames + [frames[-1]] * int(0.4 * a.fps)        # (held at both ends so a 0.5 s clip can be seen)
+        for f in hold:
             c = bg.copy()
             c.paste(f, (0, 0), f)
             ff.stdin.write(c.tobytes())
