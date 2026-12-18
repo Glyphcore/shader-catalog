@@ -7,6 +7,7 @@ export const TABLES = {
   paths: ["id", "target", "kind", "t", "x", "y", "z", "ease"],
   cues: ["id", "bar0", "bar1", "who", "category", "quality", "note"],
   state: ["t", "bar", "who", "now"],
+  strokes: ["id", "t", "kind", "json"],                  // lasso strokes (lasso_core.js compact records, one JSON cell each)
 };
 const NUMERIC = new Set(["id", "t0", "t1", "w", "h", "t", "x", "y", "z", "ax", "ay", "az", "bar", "bar0", "bar1"]);
 export const CATEGORIES = ["move", "light", "fx", "camera", "screen"];
@@ -46,11 +47,13 @@ export function dumps(doc) {
     "# seconds and metres; bar = from the show's detected beats (meta.json bar_times). upto = every movement is closed up to here",
     `upto: ${num(doc.upto)}  # bar ${num(Math.round(barAt(doc, doc.upto) * 100) / 100)}`];
   for (const [name, cols] of Object.entries(TABLES)) {
-    const rows = doc[name];
+    const rows = doc[name] || [];
     if (!rows.length) continue;
     out.push(`${name}[${rows.length}]{${cols.join(",")}}:`);
     for (const r of rows) out.push("  " + cols.map((c) => cell(r[c])).join(","));
   }
+  if (doc.tracks) out.push("tracks: " + doc.tracks);        // the DAW tracks (tracks_core.js): one line of JSON, kept as text
+  if (doc.lanes) out.push("lanes: " + doc.lanes);           // the extra timeline tracks, clips and folders (lanes_core.js): one line of JSON, kept as text
   return out.join("\n") + "\n";
 }
 
@@ -90,7 +93,9 @@ export function loads(text, scene, clock) {
     if (key.includes("[") && TABLES[table]) {
       section = table;
       cols = key.slice(key.indexOf("{") + 1, key.indexOf("}")).split(",");
-    } else if (key === "upto") { doc.upto = Number(val.split("#")[0]); section = null; }
+    } else if (key === "tracks") { doc.tracks = val.trim(); section = null; }
+    else if (key === "lanes") { doc.lanes = val.trim(); section = null; }
+    else if (key === "upto") { doc.upto = Number(val.split("#")[0]); section = null; }
     else if (key === "scene") doc.from = val.trim();
   }
   return doc;
@@ -119,6 +124,9 @@ export function upTo(doc, tEnd) {
   out.marks = doc.marks.filter((m) => m.t0 <= tEnd);
   out.cues = doc.cues.filter((c) => timeAt(doc, c.bar0) <= tEnd);
   out.points = [...doc.points];
+  out.strokes = (doc.strokes || []).filter((s) => s.t <= tEnd);
+  if (doc.tracks) out.tracks = doc.tracks;
+  if (doc.lanes) out.lanes = doc.lanes;
   out.upto = Math.round(last * 1000) / 1000;
   return out;
 }

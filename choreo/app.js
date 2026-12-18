@@ -4,6 +4,10 @@ import * as M from "./marks.js";
 import * as C from "./choreo_core.js";
 import { createTree } from "./choreo_tree.js";
 import { initTips, tipFor } from "./choreo_tip.js";
+import * as TK from "./tracks_ui.js";
+import * as LS from "./lasso_ui.js";
+import * as CM from "./ctxmenu.js";
+import * as LN from "./lanes_ui.js";
 
 const LANE_COLORS = { motif: [.35, .75, 1], pivot: [1, .6, .25], arm: [.55, 1, .55], drop: [1, .3, .3],
   formation: [.75, .6, 1], light: [1, .9, .35], screen: [.35, 1, .9], camera: [.8, .8, .8] };
@@ -403,7 +407,7 @@ addEventListener("pagehide", saveUiNow);
 document.addEventListener("visibilitychange", () => { if (document.hidden) saveUiNow(); });
 // Marks (joint keys, points, paths, cues) are history steps too: one snapshot of the four tables per gesture, taken when changed() runs.
 const histories = new Map();
-const MARK_TABLES = ["joints", "points", "paths", "cues"];
+const MARK_TABLES = ["joints", "points", "paths", "cues", "strokes"];
 const snapMarks = () => JSON.stringify([...MARK_TABLES.map((t) => doc[t]), doc.upto]);
 let lastSnap = "";
 function restoreMarks(text) {
@@ -641,6 +645,7 @@ function drawScene() {
     g.fillStyle = "rgba(100,180,255,.12)"; g.fillRect(x, y, bw, bh);
     g.strokeStyle = "rgba(128,204,255,.9)"; g.lineWidth = 1; g.strokeRect(x, y, bw, bh);
   }
+  LS.draw(g, w, h);                                   // the draw tool: plane grid, strokes, what is inside (lasso_ui.js)
 }
 // the hovered group, reference or segment: every segment 2x wide in white, and a tag with its name and size
 function drawHover(g, H, R) {
@@ -732,7 +737,25 @@ function drawGizmo(g) {
 
 // ---------------------------------------------------------------- mouse and keys
 const at = (e) => { const r = scene.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-scene.addEventListener("contextmenu", (e) => e.preventDefault());
+// the scene's right-click menu goes through ctxmenu.js (the one contextmenu listener of the page). A right-drag orbits the view, so only a right-click
+// that did not travel (ev.travel <= 4 px) gets a menu. Over a thing: select, solo / hide / lock it, frame it; anywhere: fit the view, deselect.
+CM.register("#scene", (el, ev) => {
+  if (!show || (ev.travel || 0) > 4) return null;
+  const r = scene.getBoundingClientRect(), ref = ev.synthetic ? (mdl.sel.primary || null) : pickAt(ev.clientX - r.left, ev.clientY - r.top);
+  const items = [];
+  if (ref && mdl.tree.index.has(ref)) {
+    const n = mdl.tree.nodes[mdl.tree.index.get(ref)], has = (l) => { const f = mdl.flags[l]; return f.has ? f.has(ref) : f.includes(ref); };
+    items.push({ sep: true, label: n.id || n.label },
+      { id: "scene.select", label: "Select", run: () => setSel(C.selClick(mdl.sel, ref), "scene") },
+      { id: "scene.solo", label: "Solo", keys: "S", checked: has("S"), run: () => treeApi.flag("S", ref, {}) },
+      { id: "scene.hide", label: "Hide", keys: "M", checked: has("M"), run: () => treeApi.flag("M", ref, {}) },
+      { id: "scene.lock", label: "Lock", keys: "L", checked: has("L"), run: () => treeApi.flag("L", ref, {}) },
+      { id: "scene.frame", label: "Frame", keys: "F", run: () => frameRefs([ref]) }, { sep: true });
+  }
+  items.push({ id: "scene.fit", label: "Fit view", run: () => frameStage() },
+    { id: "scene.deselect", label: "Deselect all", keys: "Esc", disabled: !mdl.sel.refs.length, run: () => setSel(C.emptySel(), "scene") });
+  return items;
+});
 const fingers = new Map();
 const pinchNow = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
 function orbitBy(dx, dy, about) { rotateView(-dx * .006, dy * .005, about); }
@@ -1042,6 +1065,7 @@ function setFlags(next, label) {                       // solo / hide / lock: on
 }
 function afterFlags() { mdl.v.flags++; place(); panels(); lists(); dirty(); treeUi.render(); chip(); saveUiSoon(); histButtons(); }
 function applyState(st, sel) {                         // a history step: solo / hide / lock (f) or the marks tables (m); sel = the selection the step carried
+  if (st.tr !== undefined) TK.restore(st.tr);                 // the DAW tracks (tracks_ui.js)
   if (st.m !== undefined) {
     restoreMarks(st.m); lastSnap = st.m; keepMarks();
     syncPoints(); setSel(C.selKeep(sel ? C.selSet(sel) : mdl.sel, mdl.tree), "app"); lists(); fileList();
@@ -1128,7 +1152,7 @@ const frameSelection = () => (mdl.sel.refs.length ? frameRefs(mdl.sel.refs) : st
 function toggleSheet(on) {
   const sheet = $("keysheet"), open = on ?? !sheet.classList.contains("on");
   if (open) {
-    const rows = C.KEYS.map((k) => `<tr><td>${k.keys}</td><td>${k.does}</td><td class="dim">${k.scope}</td></tr>`).join("");
+    const rows = [...C.KEYS, ...TK.KEYS, ...LS.KEYS].map((k) => `<tr><td>${k.keys}</td><td>${k.does}</td><td class="dim">${k.scope}</td></tr>`).join("");
     const mouse = "Scene: right drag or Option-drag orbits (round the selection, if there is one); middle or Shift + right drag pans; wheel or pinch zooms. Box: Shift adds, Ctrl or Cmd takes fixtures. Esc clears.";
     sheet.firstChild.innerHTML = `<h3>Shortcuts</h3><table>${rows}</table><p>${mouse}</p><p><b>Changed:</b> ${C.CHANGES.join(" ")}</p>`;
   }
@@ -1707,7 +1731,7 @@ $("settime").onclick = () => setAtPlayhead($("stackmarks").checked);
 lanes.addEventListener("pointerup", (e) => endPress(e, false));
 lanes.addEventListener("pointercancel", (e) => endPress(e, true));
 lanes.addEventListener("pointerleave", () => { if (ui.evHover) { ui.evHover = null; dirty(); } });
-lanes.addEventListener("contextmenu", (e) => e.preventDefault());
+CM.register("#lanes", (el, ev) => LN.menuAt(ev));            // the lanes canvas: lanes_ui.js hit-tests ev.clientX / clientY and returns the menu of what is there
 lanesBox.addEventListener("scroll", dirty);
 // the marquee scrolls the rows when the pointer sits at the top or bottom edge of the lane area (up to 600 px/s)
 function marqueeScroll(dt) {
@@ -1751,6 +1775,7 @@ async function openShow(id) {
   ui.idOf = new Map(show.events.map((e, i) => [e, ids[i]])); ui.byId = new Map(show.events.map((e, i) => [ids[i], e])); ui.evHover = null; ui.press = null; ui.marquee = null; fxRuns.clear();
   const held = localStorage.getItem(store(id));
   doc = held ? M.loads(held, id, show.clock()) : M.newDoc(id, show.clock());
+  LS.reset();
   buildModel(false);                                    // the model: tree, then what this show remembers, then nothing selected
   const kept = C.parseUi(localStorage.getItem(uiKey(id)) || "", mdl.tree);
   mdl.expanded = kept.expanded; mdl.flags = kept.flags; mdl.extra = kept.extra;
@@ -1778,6 +1803,7 @@ function tick(now) {
       dirty();
     }
     if (ui.marquee) marqueeScroll(dt);
+    TK.frame();                                          // the extra audio tracks follow the playhead
     if (ui.flash && performance.now() > ui.flash.until) { ui.flash = null; dirty(); }
     if (hoverAt && !ui.drag && fingers.size === 0) {   // one hover pick per frame, from the cached screen positions
       const it = pick(hoverAt[0], hoverAt[1], 11, true);
@@ -1792,6 +1818,7 @@ function tick(now) {
         const t0 = performance.now();
         drawScene(); const t1 = performance.now();
         if (lanesBox.clientHeight) { drawRuler(); drawLanes(); }
+        TK.draw();
         const t2 = performance.now();
         rightPanel();
         if (perf.on) { perf.scene.push(t1 - t0); perf.lanes.push(t2 - t1); perf.frame.push(performance.now() - t0); }
@@ -1837,6 +1864,10 @@ function measurePick(n = 300) {
   return { n, p50: ts[n >> 1], p95: ts[Math.floor(n * .95)], max: ts[n - 1] };
 }
 initTips();
+LS.init({ scene, get cam() { return cam; }, view, app, mdl, C, M, get show() { return show; }, get doc() { return doc; }, dirty, stop, changed, setSel, resolved });
+TK.init({ show: () => show, getDoc: () => doc, app, audio, span, LABEL, fit, clock: () => show.clock(), dirty, status, announce, phone,
+  history: () => mdl.history, histButtons, keep: () => keepMarks(), files: () => files, soundOn: () => $("sound").checked,
+  songFile: () => files.find((f) => f.key === audio.dataset.key && f.type === "audio") || null }).catch((e) => console.error(e));
 window.choreo = { app, view, ui, get show() { return show; }, get doc() { return doc; }, select, project, dirty,
   model: mdl, core: C, tree: treeUi, setSel, setHover, hoverListeners, setFlags, undo, redo, frameRefs, toggleSheet, pick, pickAt,
-  measurePick, saveUiNow, perf };
+  measurePick, saveUiNow, perf, tracks: TK, cm: CM };

@@ -1,6 +1,7 @@
 // The hierarchy tree (left panel): a virtualised list over choreo_core's tree. It owns no state of its own except scroll
 // and the pending press; selection, hover, flags and expansion live in the model that `api` reaches.
 import * as C from "./choreo_core.js";
+import * as CM from "./ctxmenu.js";
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const TIPS = { S: "Solo: show only soloed items", M: "Hide from the scene (does not change the show or any export)", L: "Lock: cannot be picked or edited here" };
@@ -10,7 +11,7 @@ export function createTree(host, api) {
   host.innerHTML = `<div class="tspacer"></div>`;
   const spacer = host.firstChild, wrap = host.parentNode;
   const box = wrap.parentNode;
-  const chipTop = box.querySelector(".tchip.top"), chipBot = box.querySelector(".tchip.bot"), menu = wrap.querySelector(".tmenu");
+  const chipTop = box.querySelector(".tchip.top"), chipBot = box.querySelector(".tchip.bot");
   host.setAttribute("role", "tree"); host.setAttribute("aria-label", "Scene hierarchy"); host.tabIndex = 0;
   let rows = [], rowsKey = "", pool = [], H = 24, press = null, raf = 0, chipFor = null, held = false;
 
@@ -176,23 +177,23 @@ export function createTree(host, api) {
   });
   host.addEventListener("mouseover", (e) => { const ref = refAt(e); if (ref) api.setHover(ref, "tree"); });
   host.addEventListener("mouseleave", () => { if (!held) api.setHover(null, "tree"); });
-  host.addEventListener("contextmenu", (e) => e.preventDefault());
 
-  // the root menu: show all / hide all (what the old "all" and "none" buttons did)
+  // the menu of a node: show all / hide all (what the old "all" and "none" buttons did), expand all, collapse all. Right-click on any row, or the
+  // "..." button of the root, opens it through ctxmenu.js (the one contextmenu listener of the page); Menu / Shift+F10 opens it for the selected row.
+  const menuItems = (ref) => [
+    { id: "tree.showall", label: "show all", run: () => api.setFlags(C.showAll(api.tree(), api.flags(), ref), `show all ${ref}`) },
+    { id: "tree.hideall", label: "hide all", run: () => api.setFlags(C.hideAll(api.tree(), api.flags(), ref), `hide all ${ref}`) },
+    { id: "tree.expandall", label: "expand all", run: () => api.setExpanded(C.setExpanded(api.tree(), api.expanded(), ref, true, true)) },
+    { id: "tree.collapseall", label: "collapse all", run: () => api.setExpanded(C.setExpanded(api.tree(), api.expanded(), ref, false, true)) },
+  ];
+  let menuOpen = false;
+  CM.register(".trow", (el, ev) => (!ev.longpress && host.contains(el) && el.dataset.ref && api.tree() ? menuItems(el.dataset.ref) : null));   // a touch long press keeps its own meaning here (multi-select)
+  CM.register("#tree", () => null, { keyTarget: (el) => host.querySelector(".trow.primary") || host.querySelector(".trow.sel") || host.querySelector(".trow") });
   function openMenu(ref, anchor) {
-    menu.replaceChildren();
-    const item = (label, fn) => { const b = document.createElement("button"); b.textContent = label; b.onclick = () => { closeMenu(); fn(); }; menu.append(b); };
-    item("show all", () => api.setFlags(C.showAll(api.tree(), api.flags(), ref), `show all ${ref}`));
-    item("hide all", () => api.setFlags(C.hideAll(api.tree(), api.flags(), ref), `hide all ${ref}`));
-    item("expand all", () => api.setExpanded(C.setExpanded(api.tree(), api.expanded(), ref, true, true)));
-    item("collapse all", () => api.setExpanded(C.setExpanded(api.tree(), api.expanded(), ref, false, true)));
-    const a = anchor.getBoundingClientRect(), w = wrap.getBoundingClientRect();
-    menu.style.top = Math.min(a.bottom - w.top + 2, w.height - 110) + "px"; menu.style.right = Math.max(4, w.right - a.right) + "px";
-    menu.hidden = false;
-    setTimeout(() => addEventListener("pointerdown", away, { once: true, capture: true }));
+    const a = anchor.getBoundingClientRect();
+    menuOpen = CM.open(menuItems(ref), a.right, a.bottom + 2, { align: "right", anchor, onClose: () => { menuOpen = false; } });
   }
-  const away = (e) => { if (!menu.contains(e.target)) closeMenu(); };
-  const closeMenu = () => { menu.hidden = true; };
+  const closeMenu = () => { if (menuOpen) CM.close(); };
 
   // ---------------------------------------------------------------- keys (only while the tree has focus; returns true when used)
   function key(e) {
