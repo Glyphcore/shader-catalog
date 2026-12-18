@@ -80,6 +80,12 @@
    "max": 0.15,
    "label": "inner corner radius of notches and slots (em)"
   },
+  "asc": {
+   "v": 0.25,
+   "min": 0.0,
+   "max": 0.6,
+   "label": "ascender rise: b d f h i j k l stand this far above the x-height (share of the cap height); 0 = level with the x-height"
+  },
   "tail": {
    "v": 0.34,
    "min": 0.0,
@@ -2148,7 +2154,7 @@
        "0",
        "0",
        "s",
-       "C"
+       "(C*(xr + asc))"
       ],
       "r": "rt",
       "id": "ascender"
@@ -2300,7 +2306,7 @@
        "0",
        "0",
        "s",
-       "C"
+       "(C*(xr + asc))"
       ],
       "r": "rt",
       "id": "stem"
@@ -2318,7 +2324,7 @@
        "0",
        "0",
        "s",
-       "min((C*xr), min(C, (C*xr) + g + s) - s - g)"
+       "min((C*xr), min((C*(xr + asc)), (C*xr) + g + s) - s - g)"
       ],
       "r": "rt",
       "id": "stem"
@@ -2329,9 +2335,9 @@
      {
       "box": [
        "0",
-       "min(C, (C*xr) + g + s) - s",
+       "min((C*(xr + asc)), (C*xr) + g + s) - s",
        "s",
-       "min(C, (C*xr) + g + s)"
+       "min((C*(xr + asc)), (C*xr) + g + s)"
       ],
       "r": "rt",
       "id": "dot"
@@ -2349,7 +2355,7 @@
        "s*0.5",
        "0",
        "s*1.5",
-       "C"
+       "(C*(xr + asc*0.6))"
       ],
       "r": [
        "rt",
@@ -2712,7 +2718,7 @@
        "0",
        "0",
        "s",
-       "C"
+       "(C*(xr + asc))"
       ],
       "r": "rt",
       "id": "ascender"
@@ -2761,7 +2767,7 @@
        "(2*s + g) - s",
        "0",
        "(2*s + g)",
-       "C"
+       "(C*(xr + asc))"
       ],
       "r": "rt",
       "id": "ascender"
@@ -2908,7 +2914,7 @@
        "s*0.4",
        "0",
        "s*1.4",
-       "C"
+       "(C*(xr + asc))"
       ],
       "r": [
        "rt",
@@ -2924,9 +2930,9 @@
      {
       "box": [
        "s*0.4",
-       "C - b",
+       "(C*(xr + asc)) - b",
        "w*0.85",
-       "C"
+       "(C*(xr + asc))"
       ],
       "r": [
        "rt",
@@ -3029,7 +3035,7 @@
        "w*0.5",
        "-(C*tail)",
        "w*0.5 + s",
-       "min((C*xr), min(C, (C*xr) + g + s) - s - g)"
+       "min((C*xr), min((C*(xr + asc)), (C*xr) + g + s) - s - g)"
       ],
       "r": "rt",
       "id": "stem"
@@ -3058,9 +3064,9 @@
      {
       "box": [
        "w*0.5",
-       "min(C, (C*xr) + g + s) - s",
+       "min((C*(xr + asc)), (C*xr) + g + s) - s",
        "w*0.5 + s",
-       "min(C, (C*xr) + g + s)"
+       "min((C*(xr + asc)), (C*xr) + g + s)"
       ],
       "r": "rt",
       "id": "dot"
@@ -3078,7 +3084,7 @@
        "0",
        "0",
        "s",
-       "C"
+       "(C*(xr + asc))"
       ],
       "r": "rt",
       "id": "stem"
