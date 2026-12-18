@@ -559,12 +559,13 @@ export function removeTemplate(doc, id) {
   next.templates = next.templates.filter((t) => t.id !== id);
   return next;
 }
-export function addFromTemplate(doc, templateId, scope = "global", at = null) {
+export function addFromTemplate(doc, templateId, scope = "global", at = null, folder = "") {
   const t = doc.templates.find((x) => x.id === templateId);
   if (!t || doc.lanes.length >= LIMITS.lanes || !isStr(scope) || (scope !== "global" && !findClip(doc, clipOfScope(scope)))) return doc;
   const next = clone(doc), lane = clone(t.lane);
   next.seq += 1;
   lane.id = "l" + next.seq; lane.scope = scope;
+  lane.folder = isStr(folder) && doc.folders.some((f) => f.id === folder) ? folder : "";
   if (lane.kind === "annotation") for (const it of lane.annotations) { next.seq += 1; it.id = "a" + next.seq; }
   const n = next.lanes.length;
   next.lanes.splice(!isNum(at) ? n : clamp(roundHalfUp(at), 0, n), 0, lane);

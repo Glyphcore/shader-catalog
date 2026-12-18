@@ -20,7 +20,7 @@ export const KEYS = [
 ];
 
 const S = { host: null, doc: L.newDoc(), text: "", docRef: null, view: "timeline", clip: "", sel: new Set(), hover: null, drag: null, hold: {}, rects: [], rowsInfo: [],
-  retime: false, cw: null, tabs: null, edit: null, clipBlocks: [], lastHit: null, pressed: false };
+  retime: false, cw: null, tabs: null, edit: null, clipBlocks: [], lastHit: null, pressed: false, cur: "" };
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const COLORS = L.COLORS;
 const rgbaHex = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
@@ -98,7 +98,7 @@ function buildTabs() {
   }
   const add = document.createElement("button");
   add.type = "button"; add.id = "addtrack"; add.textContent = "+ track"; add.dataset.tip = "Add an annotation or loupe track, a clip, or a track from a template"; add.setAttribute("aria-haspopup", "menu");
-  add.onclick = () => { const r = add.getBoundingClientRect(); openMenu({ kind: "empty" }, r.left, r.bottom + 2, scopeNow()); };
+  add.onclick = () => { const r = add.getBoundingClientRect(); openMenu({ kind: "empty", above: curLane() }, r.left, r.bottom + 2, scopeNow()); };
   const sp = document.createElement("span"); sp.className = "sp";
   const info = document.createElement("span"); info.id = "laneinfo";
   bar.append(sp, info, add);
@@ -334,6 +334,7 @@ export function decor(g, width) {
     const lane = f.lane, hot = S.hover && S.hover.k === "label" && S.hover.id === lane.id, col = lane.kind === "annotation" ? COLORS[lane.color] : "#8fb3ff", indent = lane.folder ? 6 : 0;
     g.fillStyle = "#12151d"; g.fillRect(0, r.y, Lb - 2, r.h);
     g.fillStyle = rgbaHex(col, hot ? 0.3 : 0.18); g.fillRect(0, r.y, Lb - 2, r.h);
+    if (S.cur === lane.id) { g.strokeStyle = "rgba(143,179,255,.75)"; g.lineWidth = 1; g.strokeRect(0.5, r.y + 0.5, Lb - 3, r.h - 1); }
     g.fillStyle = col; g.fillRect(0, r.y, 3, r.h);
     if (lane.folder) { g.fillStyle = "rgba(255,255,255,.2)"; g.fillRect(3, r.y, 2, r.h); }
     g.fillStyle = hot ? "rgba(255,255,255,.9)" : "rgba(255,255,255,.45)";                 // the grip: reorder
@@ -497,6 +498,7 @@ export function down(e) {
   closeEditor();
   if (S.view === "clips") return clipsDown(e);
   const [x, y] = pt(e), r = hitAt(x, y);
+  if (r && r.lane) S.cur = r.lane;                                      // the selected track: where "+ track" puts a new one (above it)
   const inRow = S.rowsInfo.some((q) => y >= q.y && y < q.y + q.h);
   if (!r || !inRow) { if (S.sel.size) { S.sel.clear(); S.host.dirty(); } return false; }
   const touch = e.pointerType === "touch";
@@ -691,6 +693,7 @@ function openMenu(hit, x, y) {
   const items = LM.menu(S.doc, hit, menuCtx());
   return CM.open(items, x, y, { choose: (item, arg) => runMenu(hit, item, arg) });
 }
+const curLane = () => (S.cur && L.findLane(S.doc, S.cur) ? S.cur : "");
 export function menuAt(ev) {                                        // the registry's provider for #lanes: hit-test, then the menu of what is there
   if (!S.host || !S.host.show()) return null;
   const c = S.host.lanes.getBoundingClientRect(), x = ev.clientX - c.left, y = ev.clientY - c.top;
@@ -706,6 +709,7 @@ export function menuAt(ev) {                                        // the regis
       else if (r.k === "strip" || r.k === "loupebody") hit = { kind: "track", lane: r.lane, start: winOf(L.findLane(S.doc, r.lane).lane)[0] };
     }
   }
+  if (hit.lane && L.findLane(S.doc, hit.lane)) S.cur = hit.lane;
   const items = LM.menu(S.doc, hit, menuCtx());
   return { items, choose: (item, arg) => runMenu(hit, item, arg) };
 }
@@ -715,8 +719,8 @@ export function menuAtRuler(ev) {                                   // right-cli
   const hit = h && h.k === "rclip" ? { kind: "clip", id: h.id } : h && h.k === "rloupe" ? { kind: "track", lane: h.id, start: winOf(L.findLane(S.doc, h.id).lane)[0] } : { kind: "empty" };
   return { items: LM.menu(S.doc, hit, menuCtx()), choose: (item, arg) => runMenu(hit, item, arg) };
 }
-export function menuNew() {                                         // the new-track section, for other panels (the audio tracks panel) to offer too
-  const hit = { kind: "empty" };
+export function menuNew(aboveSelected = false) {                    // the new-track section, for other panels (the audio tracks panel) to offer too: above the selected track when asked, else last
+  const hit = { kind: "empty", above: aboveSelected ? curLane() : "" };
   return { items: LM.menu(S.doc, hit, menuCtx()), choose: (item, arg) => runMenu(hit, item, arg) };
 }
 export function tip(e) {

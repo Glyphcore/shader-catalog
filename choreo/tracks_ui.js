@@ -823,12 +823,8 @@ function build() {
     ...[["auto", "snap: auto"], ["beat", "snap: beat"], ["bar", "snap: bar"], ["off", "snap: off"]].map(([v, l]) => el("option", { value: v, textContent: l })));
   grid.onchange = () => { S.grid = grid.value; try { localStorage.setItem("choreo.tracks.grid", S.grid); } catch { /* blocked */ } host.dirty(); };
   try { const g = localStorage.getItem("choreo.tracks.grid"); if (g && ["auto", "beat", "bar", "off"].includes(g)) { S.grid = g; grid.value = g; } } catch { /* blocked */ }
-  const newBtn = el("button", { className: "tk-btn", textContent: "+ track", tip: "Add a track: stinger, voice, fx or ambience", "aria-haspopup": "menu" });
-  newBtn.onclick = (e) => {
-    e.stopPropagation(); S.focused = true;
-    const r = newBtn.getBoundingClientRect();
-    menu(["stinger", "voice", "fx", "ambience"].map((k) => ({ label: k[0].toUpperCase() + k.slice(1), hint: KIND_HELP[k], swatch: T.COLORS[k], fn: () => newTrack(k) })), r.left, r.top, true);
-  };
+  const newBtn = el("button", { id: "tkaddtrack", className: "tk-btn", textContent: "+ track", tip: "Add a track above the selected one: an audio track (stinger, voice, fx, ambience), an annotation or loupe track, a clip, or a template", "aria-haspopup": "menu" });
+  newBtn.onclick = (e) => { e.stopPropagation(); S.focused = true; CM.openAt(newBtn); };      // the one shared menu: this panel's section, then the new-track section
   const addBtn = el("button", { className: "tk-btn", textContent: "add audio", tip: "Place an audio file at the playhead on the selected track (Alt+A). Or drop files on this panel", "aria-haspopup": "menu" });
   addBtn.onclick = (e) => { e.stopPropagation(); S.focused = true; addAudioMenu(e); };
   const splitBtn = el("button", { className: "tk-btn", textContent: "split", tip: "Cut the selected clips at the playhead (Ctrl+E)", onclick: () => { S.focused = true; splitAtPlayhead(); } });
@@ -850,6 +846,7 @@ function build() {
   cvs.addEventListener("pointermove", onMove);
   for (const type of ["pointerup", "pointercancel"]) cvs.addEventListener(type, onUp);
   cvs.addEventListener("dblclick", onDouble);
+  CM.register("#tracksbox .tk-bar #tkaddtrack", () => ["stinger", "voice", "fx", "ambience"].map((k) => ({ label: `Add ${k} track`, keys: "", swatch: T.COLORS[k], run: () => newTrack(k) })));
   CM.register("#tracksbox .tk-rows > canvas", (el, ev) => contextItems(ev));
   CM.register("#tracksbox .tk-h", (el) => { const t = T.findTrack(S.doc, el.dataset.id); return t ? CM.fromLegacy(trackMenu(t)) : null; });
   cvs.addEventListener("pointerleave", () => { if (S.hover && !S.drag) { S.hover = null; host.dirty(); } });

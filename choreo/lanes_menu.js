@@ -59,7 +59,7 @@ export function menu(doc, hit, ctx = {}) {
   if (hit.kind === "annotation") {
     const f = L.findAnnotation(doc, hit.id);
     if (!f) return [];
-    out = [it("annotation.edit", "Edit text...", { input: { value: f.item.text } }), it("annotation.duplicate", "Duplicate"), it("annotation.delete", "Delete annotation", { danger: true }), sep(), ...trackSection(doc, f.lane)];
+    out = [it("annotation.edit", "Edit text...", { input: { value: f.item.text } }), it("annotation.duplicate", "Duplicate"), it("annotation.delete", "Delete annotation", { danger: true }), sep(), ...trackSection(doc, f.lane), sep(), ...newSection(doc)];
   } else if (hit.kind === "clip") {
     if (!L.findClip(doc, hit.id)) return [];
     const c = L.findClip(doc, hit.id).clip;
@@ -79,6 +79,14 @@ export function menu(doc, hit, ctx = {}) {
 }
 
 // ---------------------------------------------------------------- what an item does
+// Where a new track goes. A hit on a track (its label, a row, an event on it: hit.lane) or an explicit hit.above puts it immediately above that
+// track, in its scope and folder; with no track under the click (the ruler, empty space) it goes last, in the view's scope.
+export function placeFor(doc, hit, scope) {
+  let id = hit.above || hit.lane || "";
+  if (!id && hit.kind === "annotation" && hit.id) { const f = L.findAnnotation(doc, hit.id); id = f ? f.lane.id : ""; }
+  const t = id ? L.findLane(doc, id) : null;
+  return t ? { at: t.index, opts: { scope: t.lane.scope, folder: t.lane.folder || "" } } : { at: null, opts: { scope } };
+}
 const rename = (n) => `rename ${n}`;
 export function apply(doc, hit, id, arg = "", ctx = {}) {
   const dur = ctx.dur ?? null, scope = ctx.scope || "global", laneId = hit.lane || "", retime = !!ctx.retime;
@@ -87,9 +95,9 @@ export function apply(doc, hit, id, arg = "", ctx = {}) {
   const num = (s) => +s.split(".").pop();
   const lastId = (d) => d.seq;
   if (id === "scope.retime") return { doc, label: "", effect: { retime: !retime } };
-  if (id === "add.annotation") return ret(L.addLane(doc, "annotation", null, null, { scope }), "add annotation track");
-  if (id.startsWith("add.loupe.")) return ret(L.addLane(doc, "loupe", null, null, { scope, span: num(id) }), "add loupe track");
-  if (id.startsWith("add.template.") && id !== "add.template.none") return ret(L.addFromTemplate(doc, id.slice(13), scope), "add track from template");
+  if (id === "add.annotation") { const w = placeFor(doc, hit, scope); return ret(L.addLane(doc, "annotation", null, w.at, w.opts), "add annotation track"); }
+  if (id.startsWith("add.loupe.")) { const w = placeFor(doc, hit, scope); return ret(L.addLane(doc, "loupe", null, w.at, { ...w.opts, span: num(id) }), "add loupe track"); }
+  if (id.startsWith("add.template.") && id !== "add.template.none") { const w = placeFor(doc, hit, scope); return ret(L.addFromTemplate(doc, id.slice(13), w.opts.scope, w.at, w.opts.folder), "add track from template"); }
   if (id === "clip.add") return ret(L.addClip(doc, arg, ctx.range[0], ctx.range[1], null, dur), "add clip");
   if (id === "clips.sections") return ret(L.clipsFromSections(doc, ctx.sections || [], dur), "make clips from sections");
   if (id === "annotation.add" && lane) { const n = L.addAnnotation(doc, laneId, hit.t, hit.t + (ctx.beat || 0.5), "", dur); return ret(n, "add annotation", { edit: "a" + lastId(n) }); }

@@ -1741,7 +1741,7 @@ lanes.addEventListener("pointercancel", (e) => endPress(e, true));
 lanes.addEventListener("pointerleave", () => { if (ui.evHover) { ui.evHover = null; dirty(); } });
 CM.register("#lanes", (el, ev) => LN.menuAt(ev));
 CM.register("#ruler", (el, ev) => LN.menuAtRuler(ev));                      // clip bars and loupe windows in the ruler
-CM.register("#tracksbox", () => LN.menuNew());                              // the audio tracks panel also offers the new-track section            // the lanes canvas: lanes_ui.js hit-tests ev.clientX / clientY and returns the menu of what is there
+CM.register("#tracksbox", (el, ev) => LN.menuNew(!!(ev && ev.target && ev.target.closest && ev.target.closest("#tkaddtrack"))));   // the audio tracks panel also offers the new-track section (above the selected track from its + track button, last from a right-click)            // the lanes canvas: lanes_ui.js hit-tests ev.clientX / clientY and returns the menu of what is there
 lanesBox.addEventListener("scroll", dirty);
 // the marquee scrolls the rows when the pointer sits at the top or bottom edge of the lane area (up to 600 px/s)
 function marqueeScroll(dt) {
