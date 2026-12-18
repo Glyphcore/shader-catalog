@@ -3,9 +3,10 @@
 // app.js only hands over a `host` (see init) and calls draw(g) once per scene frame. Strokes are rows of the marks file
 // (table `strokes`: id, t, kind, json) and go through the editor's undo history like every other mark.
 import * as L from "./lasso_core.js";
+import * as PN from "./panels.js";
 
 export const KEYS = [
-  { keys: "D", does: "draw tool on / off: drag in the scene to draw a lasso, path, rectangle or ellipse on the working plane", scope: "scene" },
+  { keys: "D", does: "show or hide the draw panel (showing it picks the draw tool up; hiding it leaves the tool as it was): drag in the scene to draw a lasso, path, rectangle or ellipse on the working plane", scope: "scene" },
   { keys: "Q", does: "draw tool: next shape (lasso, path, rect, ellipse)", scope: "draw tool" },
   { keys: "Tab, 1 2 3", does: "draw tool: working plane from the view: next role, or depth / height / length (Shift while a stroke starts: the next role for that stroke only)", scope: "draw tool" },
   { keys: "X, Y, Z", does: "draw tool: world plane with that axis constant; again returns to the view plane", scope: "draw tool" },
@@ -426,7 +427,7 @@ const typing = (e) => { const tn = e.target.tagName; return tn === "TEXTAREA" ||
 function onKey(e) {
   if (!H || !H.show || typing(e)) return;
   const mod = e.ctrlKey || e.metaKey, code = e.code, free = !mod && !e.altKey;
-  if (free && code === "KeyD") { halt(e); setOn(!S.on); return; }
+  if (free && code === "KeyD") { halt(e); PN.toggle("draw"); return; }          // the panel; showing it also picks the tool up (onShow below), hiding it leaves the tool as it is
   if (!S.on) return;
   const here = e.target === document.body || e.target === H.scene;
   if (code === "Escape") {
@@ -665,6 +666,8 @@ function build(main) {
     </div>
   </div>`;
   main.append(root);
+  PN.register({ id: "draw", title: "Draw", els: root, head: root.querySelector(".lsbar"), collapsible: true, keys: "D", dock: "float", defaultHidden: () => !PN.onPhone(),
+    canClose: () => !S.draw && !S.extrude && !S.picking, onShow: (by) => { if (by !== "restore" && !S.on) setOn(true); } });
   for (const k of ["toggle", "more", "card", "note", "list", "count", "off", "normal", "actions", "vol", "op", "dist", "unit", "axis", "value", "w", "h", "clear", "next", "answer", "ask"]) el[k] = root.querySelector(k === "card" ? ".lscard" : "#ls-" + k);
   root.addEventListener("click", (e) => {
     const b = e.target.closest("button");

@@ -8,6 +8,7 @@ import * as TK from "./tracks_ui.js";
 import * as LS from "./lasso_ui.js";
 import * as CM from "./ctxmenu.js";
 import * as LN from "./lanes_ui.js";
+import * as PN from "./panels.js";
 
 const LANE_COLORS = { motif: [.35, .75, 1], pivot: [1, .6, .25], arm: [.55, 1, .55], drop: [1, .3, .3],
   formation: [.75, .6, 1], light: [1, .9, .35], screen: [.35, 1, .9], camera: [.8, .8, .8] };
@@ -912,7 +913,9 @@ addEventListener("keydown", (e) => {
   else if (e.code === "ArrowLeft" || e.code === "ArrowRight") { e.preventDefault(); stop(); seek(app.t + (e.code === "ArrowLeft" ? -1 : 1) / show.fps); }
   else if (e.code === "Escape") {
     if ($("keysheet").classList.contains("on")) { toggleSheet(false); return; }
+    const idle = !mdl.sel.refs.length;                    // nothing to deselect: Escape closes the topmost panel
     treeUi.closeMenu(); setMulti(false); setHover(null, "app"); select([]);
+    if (idle && !CM.isOpen()) PN.escape();
   }
 });
 
@@ -950,6 +953,8 @@ scrubBar.oninput = () => { if (show) seek(scrubBar.value / 10000 * show.duration
 // phones: one sheet at a time
 function sheet(name) {
   document.body.dataset.sheet = document.body.dataset.sheet === name ? "" : name;
+  if (document.body.dataset.sheet) PN.touch(name);
+  PN.sync();
   document.body.style.setProperty("--bar", document.querySelector("footer").offsetHeight + "px");
   dirty();
 }
@@ -1153,7 +1158,7 @@ const frameSelection = () => (mdl.sel.refs.length ? frameRefs(mdl.sel.refs) : st
 function toggleSheet(on) {
   const sheet = $("keysheet"), open = on ?? !sheet.classList.contains("on");
   if (open) {
-    const rows = [...C.KEYS, ...TK.KEYS, ...LN.KEYS, ...LS.KEYS].map((k) => `<tr><td>${k.keys}</td><td>${k.does}</td><td class="dim">${k.scope}</td></tr>`).join("");
+    const rows = [...C.KEYS, ...TK.KEYS, ...LN.KEYS, ...LS.KEYS, ...PN.KEYS].map((k) => `<tr><td>${k.keys}</td><td>${k.does}</td><td class="dim">${k.scope}</td></tr>`).join("");
     const mouse = "Scene: right drag or Option-drag orbits (round the selection, if there is one); middle or Shift + right drag pans; wheel or pinch zooms. Box: Shift adds, Ctrl or Cmd takes fixtures. Esc clears.";
     sheet.firstChild.innerHTML = `<h3>Shortcuts</h3><table>${rows}</table><p>${mouse}</p><p><b>Changed:</b> ${C.CHANGES.join(" ")}</p>`;
   }
@@ -1739,6 +1744,10 @@ $("settime").onclick = () => setAtPlayhead($("stackmarks").checked);
 lanes.addEventListener("pointerup", (e) => endPress(e, false));
 lanes.addEventListener("pointercancel", (e) => endPress(e, true));
 lanes.addEventListener("pointerleave", () => { if (ui.evHover) { ui.evHover = null; dirty(); } });
+CM.register("body", (el, ev) => {                                              // the root: the panels, one checkbox each (not over a text field, which keeps the browser's own menu)
+  const t = ev && ev.target;
+  return t && t.closest && t.closest("input:not([type=range]):not([type=checkbox]):not([type=button]), textarea, [contenteditable]") ? null : PN.menuItems();
+});
 CM.register("#lanes", (el, ev) => LN.menuAt(ev));
 CM.register("#ruler", (el, ev) => LN.menuAtRuler(ev));                      // clip bars and loupe windows in the ruler
 CM.register("#tracksbox", (el, ev) => LN.menuNew(!!(ev && ev.target && ev.target.closest && ev.target.closest("#tkaddtrack"))));   // the audio tracks panel also offers the new-track section (above the selected track from its + track button, last from a right-click)            // the lanes canvas: lanes_ui.js hit-tests ev.clientX / clientY and returns the menu of what is there
@@ -1876,12 +1885,16 @@ function measurePick(n = 300) {
   return { n, p50: ts[n >> 1], p95: ts[Math.floor(n * .95)], max: ts[n - 1] };
 }
 initTips();
+PN.init({ status });
+PN.register({ id: "left", title: "Show & files", els: $("left"), hotkey: { code: "Digit1", alt: true }, keys: "Alt+1", dock: "left", sheet: "left" });
+PN.register({ id: "right", title: "Notes & marks", els: $("right"), hotkey: { code: "Digit2", alt: true }, keys: "Alt+2", dock: "right", sheet: "right" });
 LS.init({ scene, get cam() { return cam; }, view, app, mdl, C, M, get show() { return show; }, get doc() { return doc; }, dirty, stop, changed, setSel, resolved });
 LN.init({ show: () => show, getDoc: () => doc, app, span, LABEL, RULER, fit, dirty, status, announce, history: () => mdl.history, histButtons, keep: () => keepMarks(),
   lanes, ruler, lanesBox, seek, stop, ui, rgba, laneColor: (l) => LANE_COLORS[l] || [1, 1, 1] });
+PN.register({ id: "lanes", title: "Timeline", els: [lanesBox, $("lanetabs")], head: $("lanetabs"), hotkey: { code: "Digit3", alt: true }, keys: "Alt+3", dock: "bottom", sheet: "lanes" });
 TK.init({ show: () => show, getDoc: () => doc, app, audio, span, LABEL, fit, clock: () => show.clock(), dirty, status, announce, phone,
   history: () => mdl.history, histButtons, keep: () => keepMarks(), files: () => files, soundOn: () => $("sound").checked,
   songFile: () => files.find((f) => f.key === audio.dataset.key && f.type === "audio") || null }).catch((e) => console.error(e));
 window.choreo = { app, view, ui, get show() { return show; }, get doc() { return doc; }, select, project, dirty,
   model: mdl, core: C, tree: treeUi, setSel, setHover, hoverListeners, setFlags, undo, redo, frameRefs, toggleSheet, pick, pickAt,
-  measurePick, saveUiNow, perf, tracks: TK, lanes: LN, cm: CM };
+  measurePick, saveUiNow, perf, tracks: TK, lanes: LN, cm: CM, panels: PN };

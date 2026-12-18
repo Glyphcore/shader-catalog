@@ -5,6 +5,7 @@ import * as T from "./tracks_core.js";
 import { Player } from "./tracks_player.js";
 import { tipFor } from "./choreo_tip.js";
 import * as CM from "./ctxmenu.js";
+import * as PN from "./panels.js";
 
 const SEL = "#ffd832", SNAP = "#8fb3ff";
 const TOUCH = matchMedia("(pointer: coarse)").matches;
@@ -758,6 +759,7 @@ export function open(on = !S.open) {
   S.box.toggle.classList.toggle("on", S.open);
   S.box.toggle.setAttribute("aria-pressed", String(S.open));
   document.body.classList.toggle("tk-open", S.open);
+  if (S.open) PN.touch("tracks");
   try { localStorage.setItem("choreo.tracks.open", S.open ? "1" : "0"); } catch { /* blocked */ }
   if (S.open) { songEntry.state === "idle" && decodeSong(songEntry, S.host.songFile()); S.heads = ""; heads(); inspector(); }
   sizeBox(); S.host.dirty();
@@ -812,6 +814,7 @@ body { transition: grid-template-rows .12s; }
   body[data-sheet="lanes"] #tracksbox:not([hidden]) { display: flex; }
   body.tk-open[data-sheet="lanes"] #lanesbox { height: 22dvh; }
   .tk-keys { display: none; }
+  .tk-bar { overflow-x: auto; scrollbar-width: none; --pn-bg: #0f121a; }
 }`;
 function build() {
   const host = S.host;
@@ -828,18 +831,18 @@ function build() {
   const addBtn = el("button", { className: "tk-btn", textContent: "add audio", tip: "Place an audio file at the playhead on the selected track (Alt+A). Or drop files on this panel", "aria-haspopup": "menu" });
   addBtn.onclick = (e) => { e.stopPropagation(); S.focused = true; addAudioMenu(e); };
   const splitBtn = el("button", { className: "tk-btn", textContent: "split", tip: "Cut the selected clips at the playhead (Ctrl+E)", onclick: () => { S.focused = true; splitAtPlayhead(); } });
-  const close = el("button", { className: "tk-btn", textContent: "×", tip: "Hide the tracks panel (Alt+4)", "aria-label": "hide tracks", onclick: () => open(false) });
   const bar = el("div", { className: "tk-bar" }, el("span", { className: "tk-title", textContent: "Tracks" }), newBtn, addBtn, splitBtn, grid, el("span", { className: "tk-sp" }),
-    el("span", { className: "tk-keys", textContent: "Ctrl+E split   Ctrl+D duplicate   Del delete   Alt: no snap" }), close);
+    el("span", { className: "tk-keys", textContent: "Ctrl+E split   Ctrl+D duplicate   Del delete   Alt: no snap" }));
   const axis = el("canvas", { "aria-hidden": "true" }), cvs = el("canvas", { tabIndex: 0, "aria-label": "audio tracks: arrow keys pick a track, Ctrl+E splits, Ctrl+D duplicates, Delete removes the selected clips" });
   const rowsEl = el("div", { className: "tk-rows" }, cvs), scroll = el("div", { className: "tk-scroll" }, rowsEl);
   const insp = el("div", { className: "tk-insp" });
   const root = el("div", { id: "tracksbox", hidden: true }, bar, el("div", { className: "tk-axis" }, axis), scroll, insp, picker);
   const footer = document.querySelector("footer");
   footer.insertBefore(root, document.getElementById("mobilebar"));
-  const toggle = el("button", { id: "tracksbtn", textContent: "tracks", tip: "Show the audio tracks panel (Alt+4)", "aria-pressed": "false", onclick: () => open() });
+  const toggle = el("button", { id: "tracksbtn", textContent: "tracks", tip: "Show the audio tracks panel (Alt+4)", "aria-pressed": "false", onclick: () => PN.toggle("tracks") });
   const anchor = document.getElementById("fxlanes");
   (anchor ? anchor.closest("label") : document.querySelector("#transport .extra")).after(toggle);
+  PN.register({ id: "tracks", title: "Audio tracks", els: root, head: bar, collapsible: true, keys: "Alt+4", dock: "bottom", ext: { get: () => S.open, set: (v) => open(v) } });
   S.box = { root, cv: cvs, axis, rowsEl, scroll, insp, picker, toggle, addBtn, grid };
   scroll.addEventListener("scroll", () => { S.scroll = scroll.scrollTop; host.dirty(); });
   cvs.addEventListener("pointerdown", onDown);
@@ -886,7 +889,7 @@ function onKey(e) {
   const texty = tn === "TEXTAREA" || (tn === "INPUT" && !["range", "checkbox", "radio", "button"].includes(e.target.type));
   if (texty || tn === "SELECT") return;
   const take = () => { e.preventDefault(); e.stopImmediatePropagation(); return true; };
-  if (e.altKey && !mod && code === "Digit4") { take(); open(); return; }
+  if (e.altKey && !mod && code === "Digit4") { take(); PN.toggle("tracks", "key"); return; }
   if (e.altKey && !mod && code === "KeyA") { take(); open(true); addAudioMenu(null); return; }
   if (!S.open) return;
   if (S.menu) return;
