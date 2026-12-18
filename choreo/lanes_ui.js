@@ -12,11 +12,11 @@ import * as CM from "./ctxmenu.js";
 const SEL = "#ffd832", SNAP = "#8fb3ff";
 const VIEWS = [["timeline", "Timeline"], ["tracks", "Tracks"], ["clip", "Clip"], ["clips", "Clips"]];
 export const KEYS = [
-  { keys: "Right-click", does: "a track's label or empty space: add annotation / loupe tracks, clips, folders, templates, scope", scope: "tracks" },
-  { keys: "Double-click", does: "empty space on an annotation track adds an annotation and opens its text; a loupe label toggles follow / pin", scope: "tracks" },
-  { keys: "Drag", does: "an annotation moves (Alt: no snap); its edges resize; the grip reorders a track; the bottom edge sets its height", scope: "tracks" },
-  { keys: "Ctrl+wheel / Shift+wheel", does: "on a loupe: change its span / pan a pinned window (in the Clip view: zoom / pan the clip)", scope: "tracks" },
-  { keys: "Delete", does: "delete the selected annotations", scope: "tracks" },
+  { keys: "Right-click", does: "a track's label or empty space: add annotation / loupe tracks, clips, folders, templates, scope", scope: "timeline" },
+  { keys: "Double-click", does: "empty space on an annotation track adds an annotation and opens its text; a loupe label toggles follow / pin", scope: "timeline" },
+  { keys: "Drag", does: "an annotation moves (Alt: no snap); its edges resize; the grip reorders a track; the bottom edge sets its height", scope: "timeline" },
+  { keys: "Ctrl+wheel / Shift+wheel", does: "on a loupe: change its span / pan a pinned window (in the Clip view: zoom / pan the clip)", scope: "timeline" },
+  { keys: "Delete", does: "delete the selected annotations", scope: "timeline" },
 ];
 
 const S = { host: null, doc: L.newDoc(), text: "", docRef: null, view: "timeline", clip: "", sel: new Set(), hover: null, drag: null, hold: {}, rects: [], rowsInfo: [],
@@ -60,7 +60,7 @@ export function sync() {                                      // another marks d
   const d = S.host.getDoc();
   if (!d || d === S.docRef) return;
   S.docRef = d; S.sel.clear(); S.drag = null; S.hold = {}; S.clip = ""; S.cw = null;
-  try { S.doc = d.lanes ? L.loads(d.lanes) : L.newDoc(); } catch { S.doc = L.newDoc(); S.host.status("the tracks block (lanes) of this marks file could not be read; starting empty"); }
+  try { S.doc = d.lanes ? L.loads(d.lanes) : L.newDoc(); } catch { S.doc = L.newDoc(); S.host.status("the tracks block of this marks file could not be read; starting empty"); }
   S.text = d.lanes ? L.dumps(S.doc) : "";
   if (S.view === "clip") setView("timeline");
   syncTabs();
@@ -74,6 +74,7 @@ export function setView(v, clip = null) {
   if (v === "clip" && !L.findClip(S.doc, S.clip)) S.clip = S.doc.clips.length ? S.doc.clips[0].id : "";
   S.view = v; S.cw = null; S.sel.clear(); S.drag = null;
   document.body.classList.toggle("ln-full", v === "tracks");
+  document.body.classList.toggle("ln-clips", v === "clips");
   S.host.dirty(); syncTabs();
   S.host.announce(VIEWS.find((x) => x[0] === v)[1] + " view");
 }
@@ -107,6 +108,7 @@ function buildTabs() {
 #lanetabs button[aria-selected=true]{background:#35538f;border-color:#6d93e0}#lanetabs select{margin-right:4px;max-width:140px;padding:1px 4px}
 #lanetabs #laneinfo{font-size:11px;color:#8b93a3;margin-right:8px}#lanetabs #addtrack{border-radius:4px}
 body.ln-full footer{position:fixed;inset:0;z-index:15;background:#0b0c10}
+body.ln-clips #ruler{display:none}body.ln-clips #lanesbox{overflow-y:auto}body.ln-full #lanesbox{display:block !important;flex:1 !important;height:auto !important}body.ln-full #tracksbox{display:none !important}
 .ln-edit{position:fixed;z-index:60;background:#12161f;color:#e6e9ef;border:1px solid #8fb3ff;border-radius:3px;padding:2px 6px;font:12px system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.5)}
 @media (pointer:coarse){#lanetabs button,#lanetabs select{min-height:34px}.ln-edit{font-size:16px;min-height:34px}}`;
   document.head.append(st);
@@ -122,7 +124,7 @@ function syncTabs() {
     pick.replaceChildren(...S.doc.clips.map((c) => { const o = document.createElement("option"); o.value = c.id; o.textContent = c.name; return o; }));
   }
   pick.value = S.clip || "";
-  pick.hidden = !S.doc.clips.length;
+  pick.hidden = !S.doc.clips.length || S.view !== "clip";
   for (const b of bar.querySelectorAll("[role=tab]")) b.setAttribute("aria-selected", String(b.dataset.view === S.view));
   const n = S.doc.lanes.length, c = S.doc.clips.length;
   bar.querySelector("#laneinfo").textContent = n || c ? `${n} track${n === 1 ? "" : "s"}, ${c} clip${c === 1 ? "" : "s"}` : "";
@@ -340,7 +342,7 @@ export function decor(g, width) {
     const tag = lane.kind === "loupe" ? (lane.mode === "pin" ? " (pin)" : " (follow)") : "";
     textIn(g, lane.name + tag, 18 + indent, r.y + (lane.collapsed ? r.h - 4 : 14), Lb - 22 - indent);
     if (!lane.collapsed) {
-      const sub = lane.kind === "loupe" ? `loupe ${lane.span} s` : `${lane.annotations.length} annotation${lane.annotations.length === 1 ? "" : "s"}`;
+      const sub = lane.kind === "loupe" ? `loupe ${r2(lane.span)} s` : `${lane.annotations.length} annotation${lane.annotations.length === 1 ? "" : "s"}`;
       g.font = "10px system-ui, sans-serif"; g.fillStyle = "rgba(255,255,255,.4)"; if (r.h >= 30) textIn(g, sub + (lane.scope !== "global" ? " , " + (L.findClip(S.doc, L.clipOfScope(lane.scope)) || { clip: { name: "?" } }).clip.name : ""), 18 + indent, r.y + 28, Lb - 22);
       g.font = "12px system-ui, sans-serif";
       g.fillStyle = hot ? "#8fb3ff" : "rgba(255,255,255,.18)"; g.fillRect(8, r.y + r.h - 3, Lb - 18, 2);              // the edge: resize
@@ -452,7 +454,7 @@ function hitAt(x, y) {
   for (let k = S.rects.length - 1; k >= 0; k--) {
     const r = S.rects[k];
     if (x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1) {
-      if (r.k === "ann" || r.k === "grip" || r.k === "edge" || r.k === "folder" || r.k === "label") return r;
+      if (r.k !== "slot" && r.k !== "strip" && r.k !== "loupebody" && r.k !== "cblock") return r;
       best = best || r;
     }
   }
@@ -745,7 +747,7 @@ function blocksLayout() {
 export function clipsHeight() { return blocksLayout()[1] + 8; }
 export function drawView() {                                        // the Clips view owns the whole lanes canvas; true when it drew
   if (S.view !== "clips" || !S.host.show()) return false;
-  const h = S.host, height = Math.max(clipsHeight(), h.lanesBox.clientHeight - h.RULER);
+  const h = S.host, height = Math.max(clipsHeight(), h.lanesBox.clientHeight);
   h.lanes.style.height = height + "px";
   const [g, width] = h.fit(h.lanes, height);
   g.clearRect(0, 0, width, height);
@@ -793,7 +795,7 @@ export function drawClips(g, width, height, scrollTop) {
         const x0 = px(a.t0), x1 = Math.max(px(a.t1), x0 + 3);
         g.fillStyle = rgbaHex(COLORS[l.color], .7); g.fillRect(x0, yy + 1, x1 - x0, TR - 3);
         if (x1 - x0 > 24) { g.fillStyle = "#fff"; g.font = "9px system-ui, sans-serif"; textIn(g, a.text, x0 + 2, yy + TR - 5, x1 - x0 - 3); g.font = "11px system-ui, sans-serif"; }
-      } else { g.fillStyle = "rgba(143,179,255,.2)"; g.fillRect(Lb, yy + 1, width - Lb - 6, TR - 3); g.fillStyle = "rgba(143,179,255,.8)"; g.fillText(`loupe ${l.span} s, ${l.mode}`, Lb + 6, yy + TR - 4); }
+      } else { g.fillStyle = "rgba(143,179,255,.2)"; g.fillRect(Lb, yy + 1, width - Lb - 6, TR - 3); g.fillStyle = "rgba(143,179,255,.8)"; g.fillText(`loupe ${r2(l.span)} s, ${l.mode}`, Lb + 6, yy + TR - 4); }
     });
     if (!b.lanes.length) { g.fillStyle = "rgba(255,255,255,.3)"; g.fillText(b.kind === "global" ? "no global tracks" : "no tracks in this clip: drag one here or right-click > Add", Lb + 6, my + MINI + 11); }
     const hx = px(S.host.app.t);

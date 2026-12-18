@@ -530,9 +530,9 @@ export const KEYS = [
   { keys: "F", does: "frame the selection in the scene", scope: "anywhere" },
   { keys: "Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y", does: "undo / redo solo, hide and lock", scope: "anywhere" },
   { keys: "Click or drag on the ruler", does: "move the playhead (the only place that does)", scope: "timeline" },
-  { keys: "Drag on empty lane space", does: "marquee: select the entries it touches (Shift adds)", scope: "timeline" },
-  { keys: "Click on empty lane space", does: "clear the selection (the playhead stays)", scope: "timeline" },
-  { keys: "Drag a mark in the marks lane", does: "retime the selected marks, snapped to the beat or bar (Alt: no snap)", scope: "timeline" },
+  { keys: "Drag on empty track space", does: "marquee: select the entries it touches (Shift adds)", scope: "timeline" },
+  { keys: "Click on empty track space", does: "clear the selection (the playhead stays)", scope: "timeline" },
+  { keys: "Drag a mark in the marks track", does: "retime the selected marks, snapped to the beat or bar (Alt: no snap)", scope: "timeline" },
   { keys: "T", does: "set the selected marks at the playhead, keeping their offsets (Shift+T: all at one time)", scope: "anywhere" },
   { keys: "Delete", does: "delete the selected marks that are not locked", scope: "anywhere" },
   { keys: "Space, Left / Right", does: "play, step a frame (as before)", scope: "scene, timeline" },
@@ -544,5 +544,5 @@ export const keyScopes = () => sorted(dedupe(KEYS.flatMap((r) => r.scope.split("
 export const CHANGES = [
   "Choosing performers no longer filters the timeline rows. Solo (S) does: other performer rows collapse to a stub.",
   "Marks (cues, keys, points, paths) can be selected again, retimed and undone; every change to the marks file is an undo step.",
-  "Clicking or dragging in the lane area no longer moves the playhead. The ruler strip does; a click on a lane selects, a drag makes a marquee.",
+  "Clicking or dragging in the track area no longer moves the playhead. The ruler strip does; a click on a track selects, a drag makes a marquee.",
 ];

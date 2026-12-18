@@ -332,7 +332,7 @@ function place() {                                    // the handle sits on the 
 function select(items) { setSel(C.selSet(items.map(refOfItem).filter(Boolean)), "scene"); }
 function farKeyNote(ref) {                              // a key picked in the scene while the playhead is elsewhere: say where it is
   const m = ref && ref.startsWith("key:joint:") && markOf(ref);
-  if (m && Math.abs(m.row.t - app.t) > .6) status(`that key is at bar ${show.bar(m.row.t).toFixed(1)}, away from the playhead: its diamond is in the marks lane`);
+  if (m && Math.abs(m.row.t - app.t) > .6) status(`that key is at bar ${show.bar(m.row.t).toFixed(1)}, away from the playhead: its diamond is in the marks track`);
 }
 
 function keyJoint(i, j, want) {
@@ -1153,7 +1153,7 @@ const frameSelection = () => (mdl.sel.refs.length ? frameRefs(mdl.sel.refs) : st
 function toggleSheet(on) {
   const sheet = $("keysheet"), open = on ?? !sheet.classList.contains("on");
   if (open) {
-    const rows = [...C.KEYS, ...TK.KEYS, ...LS.KEYS].map((k) => `<tr><td>${k.keys}</td><td>${k.does}</td><td class="dim">${k.scope}</td></tr>`).join("");
+    const rows = [...C.KEYS, ...TK.KEYS, ...LN.KEYS, ...LS.KEYS].map((k) => `<tr><td>${k.keys}</td><td>${k.does}</td><td class="dim">${k.scope}</td></tr>`).join("");
     const mouse = "Scene: right drag or Option-drag orbits (round the selection, if there is one); middle or Shift + right drag pans; wheel or pinch zooms. Box: Shift adds, Ctrl or Cmd takes fixtures. Esc clears.";
     sheet.firstChild.innerHTML = `<h3>Shortcuts</h3><table>${rows}</table><p>${mouse}</p><p><b>Changed:</b> ${C.CHANGES.join(" ")}</p>`;
   }

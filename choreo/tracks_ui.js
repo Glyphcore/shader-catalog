@@ -252,7 +252,7 @@ function draw() {
   });
   if (S.doc.tracks.length === 1) {                           // the empty state
     c2.fillStyle = "rgba(255,255,255,.4)";
-    c2.fillText("No extra tracks yet. + track adds a lane for stingers, voices, fx or ambience;", g.L + 12, ROW + 20);
+    c2.fillText("No extra tracks yet. + track adds an audio track for stingers, voices, fx or ambience;", g.L + 12, ROW + 20);
     c2.fillText("add audio places a file at the playhead (or drop audio files here).", g.L + 12, ROW + 36);
   }
   const dr = S.drag;
@@ -704,7 +704,7 @@ function inspector() {
     note.oninput = () => { gestureBegin(); applyField("note", note.value, ids, tr); };
     note.onchange = () => gestureEnd(clipLabel("note on", ids));
     note.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter" || e.key === "Escape") note.blur(); };
-    const play = el("button", { className: "tk-btn", textContent: "play clip", tip: "Hear this clip on its own (double-click it in the lane)", onclick: () => auditionClip(f.clip.id) });
+    const play = el("button", { className: "tk-btn", textContent: "play clip", tip: "Hear this clip on its own (double-click it on the track)", onclick: () => auditionClip(f.clip.id) });
     b.append(el("label", { className: "tk-f grow" }, note), play, el("span", { className: "tk-read" }));
   } else {
     b.append(el("span", { className: "tk-who", textContent: tr.name }), num("Gain", "gain_db", -60, tr.kind === "song" ? 0 : 24, 0.5, "Track gain in dB", "dB"), num("Pan", "pan", -1, 1, 0.1, "Track pan"));
