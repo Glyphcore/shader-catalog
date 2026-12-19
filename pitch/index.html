@@ -80,7 +80,10 @@
   </aside>
   <div id="center">
     <div id="tools">
-      <button id="tView" class="on" title="V: select and pan (wheel zooms)">view</button>
+      <button id="m3d" title="3: switch between the flat top view and the 3D orbit view">top view</button>
+      <button id="tView" class="on" title="V: select / pan (top view), orbit (3D); wheel zooms">view</button>
+      <button id="tPose" title="P: drag a joint of a rig (3D)">pose</button>
+      <button id="tLight" title="G: drag a light's position and aim (3D)">light</button>
       <button id="tPen" title="D: draw freehand">pen</button>
       <button id="tLine" title="line">line</button>
       <button id="tArrow" title="arrow">arrow</button>
@@ -107,10 +110,11 @@
     </div>
   </div>
   <aside class="right">
-    <div class="tabs"><button id="tabPitch" class="on">Pitch</button><button id="tabThread">Thread</button><button id="tabEntry">My entry</button></div>
+    <div class="tabs"><button id="tabPitch" class="on">Pitch</button><button id="tabThread">Thread</button><button id="tabEntry">My entry</button><button id="tabRig">Rigs &amp; lights</button></div>
     <div class="scroll" id="rp"></div>
   </aside>
 </main>
+<script src="pitch3d.js"></script>
 <script src="pitch.js"></script>
 </body>
 </html>

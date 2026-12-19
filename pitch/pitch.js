@@ -10,7 +10,7 @@ const S = {
   t: 0, playing: false, loop: true, speed: 1, last: 0,
   view: { sx: 1, ox: 0, oy: 0 },            // px per unit, and the screen position of world (0,0)
   tool: "view", color: COLORS[0], strokes: [], draw: null, sel: null, hover: null, showEntry: null,
-  tab: "pitch", ghost: true, labels: true, grid: true, hidden: new Set(), decision: "changes",
+  tab: "pitch", mode3d: false, attachMine: false, ghost: true, labels: true, grid: true, hidden: new Set(), decision: "changes",
   draftText: "", draftKind: "note", details: "", filter: { s: "", open: true, sub: true, done: false },
 };
 
@@ -96,7 +96,7 @@ async function loadPitch(id, keep) {
   const r = await api("GET", "/api/pitches/" + id);
   const first = !keep || !S.pitch || S.pitch.id !== id;
   S.pitch = r.pitch; S.thread = r.thread;
-  if (first) { S.t = r.pitch.timeline.t0; S.hidden = new Set(r.pitch.layers.filter((l) => l.visible === false).map((l) => l.id)); fit(); S.playing = false; $("play").textContent = "play"; }
+  if (first) { S.t = r.pitch.timeline.t0; S.hidden = new Set(r.pitch.layers.filter((l) => l.visible === false).map((l) => l.id)); S.mode3d = r.pitch.view.kind === "3d"; P3.reset(); fit(); S.playing = false; $("play").textContent = "play"; sync3d(); }
   buildMarks(); renderRight(); renderQueue(); draw();
 }
 
@@ -122,7 +122,7 @@ function size() { const r = cv.getBoundingClientRect(), d = devicePixelRatio || 
 const W2S = (x, y) => [S.view.ox + x * S.view.sx, S.view.oy - y * S.view.sx];
 const S2W = (px, py) => [(px - S.view.ox) / S.view.sx, (S.view.oy - py) / S.view.sx];
 function fit() {
-  if (!S.pitch) return; const r = cv.getBoundingClientRect(); const [x0, y0, x1, y1] = S.pitch.view.bounds;
+  if (!S.pitch || S.mode3d) return; const r = cv.getBoundingClientRect(); const [x0, y0, x1, y1] = S.pitch.view.bounds;
   const sx = Math.min(r.width / (x1 - x0), r.height / (y1 - y0)) * 0.92; S.view.sx = sx;
   S.view.ox = r.width / 2 - ((x0 + x1) / 2) * sx; S.view.oy = r.height / 2 + ((y0 + y1) / 2) * sx;
 }
@@ -130,6 +130,7 @@ function draw() {
   const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1; ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, r.width, r.height);
   ctx.fillStyle = "#0b0e14"; ctx.fillRect(0, 0, r.width, r.height);
   const P = S.pitch; if (!P) { ctx.fillStyle = "#8b93a3"; ctx.font = "14px system-ui"; ctx.fillText(S.ok ? "pick a pitch" : "not connected", 20, 30); return; }
+  if (S.mode3d) { P3.draw(ctx, r); return; }
   if (S.grid) drawGrid(r);
   for (const L of P.layers) { if (S.hidden.has(L.id)) continue; for (const it of L.items) drawItem(it, L); }
   drawSketch(S.strokes, 1); if (S.draw) drawSketch([S.draw], 1);
@@ -175,7 +176,7 @@ function arrowHead(x0, y0, x1, y1, s) { const a = Math.atan2(y1 - y0, x1 - x0); 
 function drawSketch(strokes, alpha, emph) {
   for (const s of strokes) {
     ctx.globalAlpha = alpha * (s.t != null && Math.abs(s.t - S.t) > 1e9 ? 0.3 : 1); ctx.strokeStyle = s.color; ctx.fillStyle = s.color; ctx.lineWidth = (s.w || 2) + (emph ? 1 : 0); ctx.lineCap = "round"; ctx.lineJoin = "round";
-    const p = s.pts.map((q) => W2S(q[0], q[1]));
+    const p = s.pts.map((q) => W2S(q[0], q.length > 2 ? -q[2] : q[1]));
     if (s.tool === "text") { ctx.font = "bold 14px system-ui"; ctx.fillText(s.text || "", p[0][0], p[0][1]); continue; }
     if (s.tool === "circle" && p.length > 1) { const r2 = Math.hypot(p[1][0] - p[0][0], p[1][1] - p[0][1]); ctx.beginPath(); ctx.arc(p[0][0], p[0][1], r2, 0, 7); ctx.stroke(); continue; }
     ctx.beginPath(); p.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]))); ctx.stroke();
@@ -200,6 +201,14 @@ function pick(px, py) {              // the item under the pointer (closest with
 let drag = null;
 cv.addEventListener("pointerdown", (e) => {
   const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top; cv.setPointerCapture(e.pointerId);
+  if (S.mode3d) {
+    if (!S.pitch) return;
+    if (["view", "pose", "light"].includes(S.tool) || e.button === 1 || e.button === 2 || e.altKey) { P3.down(e, px, py); return; }
+    const w = P3.rayPoint(px, py); if (!w) return;
+    if (S.tool === "text") { const text = prompt("Text on the picture:"); if (text) { S.strokes.push({ tool: "text", color: S.color, w: 2, text, pts: [w], t: +S.t.toFixed(2) }); renderRight(); draw(); } return; }
+    if (S.tool === "erase") { erase3(px, py); return; }
+    S.draw = { tool: S.tool, color: S.color, w: 3, pts: [w], t: +S.t.toFixed(2), plane: P3.M.plane }; return;
+  }
   if (S.tool === "view" || e.button === 1) { drag = { px, py, ox: S.view.ox, oy: S.view.oy, moved: false }; return; }
   if (!S.pitch) return; const w = S2W(px, py);
   if (S.tool === "text") { const text = prompt("Text on the picture:"); if (text) { S.strokes.push({ tool: "text", color: S.color, w: 2, text, pts: [w], t: +S.t.toFixed(2) }); renderRight(); draw(); } return; }
@@ -207,16 +216,40 @@ cv.addEventListener("pointerdown", (e) => {
   S.draw = { tool: S.tool, color: S.color, w: 3, pts: [w], t: +S.t.toFixed(2) };
 });
 cv.addEventListener("pointermove", (e) => {
-  const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top; const w = S2W(px, py); $("coord").textContent = `${w[0].toFixed(2)}, ${w[1].toFixed(2)}`;
+  const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top; if (S.mode3d) {
+    if (P3.M.drag) { P3.move(e, px, py); return; }
+    if (S.draw) { const q = P3.rayPoint(px, py); if (q) { if (S.draw.tool === "pen") S.draw.pts.push(q); else S.draw.pts[1] = q; draw(); } return; }
+    const q = P3.rayPoint(px, py, "floor"); $("coord").textContent = q ? `${q[0].toFixed(2)}, ${q[2].toFixed(2)} (floor x, z)` : ""; return;
+  }
+  const w = S2W(px, py); $("coord").textContent = `${w[0].toFixed(2)}, ${w[1].toFixed(2)}`;
   if (drag) { const dx = px - drag.px, dy = py - drag.py; if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true; S.view.ox = drag.ox + dx; S.view.oy = drag.oy + dy; draw(); return; }
   if (S.draw) { if (S.draw.tool === "pen") S.draw.pts.push(w); else S.draw.pts[1] = w; draw(); return; }
   if (S.tool === "view") { const it = pick(px, py), id = it ? it.id : null; if (id !== S.hover) { S.hover = id; draw(); } const tip = $("tip"); if (it) { tip.style.display = "block"; tip.style.left = px + 14 + "px"; tip.style.top = py + 10 + "px"; tip.textContent = `${it.id}: ${it.label || it.text || it.type}${it.desc ? "\n" + it.desc : ""}`; tip.style.whiteSpace = "pre-wrap"; } else tip.style.display = "none"; }
 });
 cv.addEventListener("pointerup", (e) => {
+  if (S.mode3d) {
+    const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+    if (P3.M.drag) { P3.up(e, px, py); return; }
+    if (S.draw) { finish3(); } return;
+  }
   if (drag) { const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top; if (!drag.moved) { const it = pick(px, py); S.sel = it ? it.id : null; if (it && it.t) { /* stay at the current time */ } renderRight(); draw(); } drag = null; return; }
   if (S.draw) { if (S.draw.pts.length > 1 || S.draw.tool === "pen") S.strokes.push(S.draw); S.draw = null; renderRight(); draw(); }
 });
-cv.addEventListener("wheel", (e) => { e.preventDefault(); const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top, f = Math.exp(-e.deltaY * 0.0015); const w = S2W(px, py); S.view.sx *= f; S.view.ox = px - w[0] * S.view.sx; S.view.oy = py + w[1] * S.view.sx; draw(); }, { passive: false });
+cv.addEventListener("contextmenu", (e) => { if (S.mode3d) e.preventDefault(); });
+cv.addEventListener("wheel", (e) => { if (S.mode3d) { P3.wheel(e); return; } e.preventDefault(); const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top, f = Math.exp(-e.deltaY * 0.0015); const w = S2W(px, py); S.view.sx *= f; S.view.ox = px - w[0] * S.view.sx; S.view.oy = py + w[1] * S.view.sx; draw(); }, { passive: false });
+function erase3(px, py) {
+  for (let i = S.strokes.length - 1; i >= 0; i--) { const s = S.strokes[i]; if (s.pts.some((q) => { const p = P3.proj(P3.g3(q)); return p && Math.hypot(p[0] - px, p[1] - py) < 10; })) { S.strokes.splice(i, 1); break; } }
+  renderRight(); draw();
+}
+function finish3() {                              // a stroke drawn in 3D: a circle becomes a ring in the plane it was drawn on, so it can be orbited
+  const d = S.draw; S.draw = null; if (d.pts.length < 2 && d.tool !== "pen") return;
+  if (d.tool === "circle") {
+    const V = P3.V, c = d.pts[0], rr = V.len(V.sub(d.pts[1], c)), floor = d.plane === "floor", a = floor ? [1, 0, 0] : P3.M.C.r, b = floor ? [0, 0, 1] : P3.M.C.u, ring = [];
+    for (let i = 0; i <= 48; i++) { const th = i / 48 * 2 * Math.PI; ring.push(V.add(c, V.add(V.mul(a, Math.cos(th) * rr), V.mul(b, Math.sin(th) * rr)))); }
+    d.pts = ring; d.tool = "pen"; d.closed = true;
+  }
+  S.strokes.push(d); renderRight(); draw();
+}
 function eraseAt(px, py) {
   const w = S2W(px, py), tol = 10 / S.view.sx;
   for (let i = S.strokes.length - 1; i >= 0; i--) { const s = S.strokes[i]; if (s.pts.some((p) => Math.hypot(p[0] - w[0], p[1] - w[1]) < tol) || (s.pts.length > 1 && s.tool !== "pen" && segNear(s.pts[0], s.pts[1], w, tol))) { S.strokes.splice(i, 1); break; } }
@@ -236,15 +269,16 @@ function tick(ts) {
 function buildMarks() {
   const m = $("marks"); m.textContent = ""; if (!S.pitch) return;
   for (const k of S.pitch.timeline.marks || []) m.append(el("span", { className: "mark", textContent: `${k.t}s ${k.label}`, onclick: () => setT(k.t) }), " ");
+  for (const k of P3.keyMarks()) m.append(el("span", { className: "mark", style: "background:#4a3d12", textContent: `${k.t.toFixed(2)}s ${k.label}`, onclick: () => setT(k.t) }), " ");
   setT(S.t);
 }
 
 // ---- right panel ----------------------------------------------------------------------------------------------------------------------
-function tabs() { for (const [id, n] of [["tabPitch", "pitch"], ["tabThread", "thread"], ["tabEntry", "entry"]]) $(id).className = S.tab === n ? "on" : ""; }
+function tabs() { for (const [id, n] of [["tabPitch", "pitch"], ["tabThread", "thread"], ["tabEntry", "entry"], ["tabRig", "rig"]]) $(id).className = S.tab === n ? "on" : ""; }
 function renderRight() {
   tabs(); const rp = $("rp"); const keepScroll = rp.scrollTop; rp.textContent = ""; const P = S.pitch;
   if (!S.ok) { showConnect(); return; } if (!P) { rp.append(el("div", { className: "dim", style: "padding:12px", textContent: "No pitch selected." })); return; }
-  if (S.tab === "pitch") renderPitchTab(rp, P); else if (S.tab === "thread") renderThread(rp, P); else renderEntry(rp, P);
+  if (S.tab === "pitch") renderPitchTab(rp, P); else if (S.tab === "thread") renderThread(rp, P); else if (S.tab === "rig") { if (!S.mode3d) set3d(true); P3.panel(rp, P); } else renderEntry(rp, P);
   rp.scrollTop = keepScroll;
 }
 function statusBanner(P) {
@@ -273,6 +307,7 @@ function entryNode(e, P) {
   if (e.text) n.append(el("div", { textContent: e.text, style: "white-space:pre-wrap" }));
   const row = el("div", { className: "row", style: "padding:4px 0 0" });
   if (e.sketch) row.append(el("button", { textContent: S.showEntry === e.id ? "hide sketch" : `show sketch (${e.sketch.strokes.length})`, onclick: () => { S.showEntry = S.showEntry === e.id ? null : e.id; if (e.t != null) setT(e.t); renderRight(); draw(); } }));
+  if (e.pose || e.concept) row.append(el("span", { className: "dim", textContent: `with ${e.pose ? Object.values(e.pose.rigs || {}).reduce((a, k) => a + k.keys.length, 0) + " pose keys, " + (e.pose.own || []).length + " rigs" : ""}${e.concept ? ", " + (e.concept.fixtures || []).length + " fixtures" : ""}` }), el("button", { textContent: "load into the 3D view", onclick: () => { set3d(true); P3.loadFromEntry(e); if (e.t != null) setT(e.t); } }));
   if (e.element) row.append(el("button", { textContent: "go to element", onclick: () => { S.sel = e.element; renderRight(); draw(); } }));
   if (e.submission === null && e.by === "owner") row.append(el("button", { textContent: "delete", onclick: async () => { await api("DELETE", `/api/pitches/${P.id}/entries/${e.id}`); } }));
   if (row.children.length) n.append(row);
@@ -296,8 +331,10 @@ function renderEntry(rp, P) {
   const ta = el("textarea", { placeholder: "what you want here, in your words (timing, where, how it should feel)...", value: S.draftText, oninput: () => { S.draftText = ta.value; } });
   const withSk = el("input", { type: "checkbox", checked: true }), withT = el("input", { type: "checkbox", checked: true });
   rp.append(el("div", { className: "row" }, kind), el("div", { className: "row" }, ta), el("div", { className: "row" }, el("label", {}, withSk, `include my sketch (${S.strokes.length} strokes)`), el("label", {}, withT, `at t = ${S.t.toFixed(2)} s`)));
-  rp.append(el("div", { className: "row" }, el("button", { className: "primary", textContent: "add entry", disabled: !S.draftText.trim() && !(withSk.checked && S.strokes.length), onclick: async () => {
-    await api("POST", `/api/pitches/${P.id}/entries`, { kind: S.draftKind, text: S.draftText, element: S.sel, t: withT.checked ? +S.t.toFixed(2) : null, sketch: withSk.checked && S.strokes.length ? { strokes: S.strokes, t: S.t } : null });
+  const n3 = P3.mineCount(), with3 = el("input", { type: "checkbox", checked: S.attachMine && n3 > 0, disabled: !n3, onchange: () => { S.attachMine = with3.checked; renderRight(); } });
+  rp.append(el("div", { className: "row" }, el("label", {}, with3, n3 ? `include my rigs, pose keys and lights (${n3} items, from the Rigs & lights tab)` : "my rigs and lights: none yet (Rigs & lights tab)")));
+  rp.append(el("div", { className: "row" }, el("button", { className: "primary", textContent: "add entry", disabled: !S.draftText.trim() && !(withSk.checked && S.strokes.length) && !(with3.checked && n3), onclick: async () => {
+    await api("POST", `/api/pitches/${P.id}/entries`, { kind: S.draftKind, text: S.draftText, element: S.sel, t: withT.checked ? +S.t.toFixed(2) : null, sketch: withSk.checked && S.strokes.length ? { strokes: S.strokes, t: S.t } : null, ...(S.mode3d ? (with3.checked ? P3.entryExtras() : { cam: P3.entryExtras().cam }) : {}) });
     S.draftText = ""; if (withSk.checked) S.strokes = []; await loadPitch(P.id, true); } }), el("span", { className: "dim", textContent: "entries stay drafts until you submit" })));
   const drafts = S.thread.entries.filter((e) => e.submission === null && e.by === "owner");
   rp.append(el("h3", { textContent: `Drafts (${drafts.length})` })); for (const e of drafts) rp.append(entryNode(e, P));
@@ -307,25 +344,29 @@ function renderEntry(rp, P) {
   rp.append(el("div", { className: "row" }, el("button", { className: "primary", textContent: "Submit to Claude", disabled: P.status === "closed", onclick: async () => { try { await api("POST", `/api/pitches/${P.id}/submit`, { decision: S.decision, details: S.details }); S.details = ""; S.tab = "thread"; await loadPitch(P.id, true); } catch (e) { alert(e.message); } } }), el("span", { className: "dim", textContent: "this is what wakes the session" })));
 }
 
+// ---- 3D mode ------------------------------------------------------------------------------------------------------------------------
+function sync3d() { $("m3d").className = S.mode3d ? "on" : ""; $("m3d").textContent = S.mode3d ? "3D (orbit)" : "top view"; $("oGrid").parentElement.style.display = ""; }
+function set3d(on) { S.mode3d = on; if (on) P3.fitCam(); else if (S.tool === "pose" || S.tool === "light") setTool("view"); sync3d(); fit(); buildMarks(); draw(); }
+P3.init({ draw: () => draw(), right: () => renderRight(), marks: () => buildMarks(), setT: (t) => setT(t), inT });
 // ---- wiring -------------------------------------------------------------------------------------------------------------------------------
-const TOOLS = { tView: "view", tPen: "pen", tLine: "line", tArrow: "arrow", tCircle: "circle", tText: "text", tErase: "erase" };
-function setTool(t) { S.tool = t; for (const [id, n] of Object.entries(TOOLS)) $(id).className = n === t ? "on" : ""; cv.style.cursor = t === "view" ? "grab" : "crosshair"; }
+const TOOLS = { tView: "view", tPose: "pose", tLight: "light", tPen: "pen", tLine: "line", tArrow: "arrow", tCircle: "circle", tText: "text", tErase: "erase" };
+function setTool(t) { if ((t === "pose" || t === "light") && !S.mode3d) set3d(true); S.tool = t; for (const [id, n] of Object.entries(TOOLS)) $(id).className = n === t ? "on" : ""; cv.style.cursor = t === "view" ? "grab" : t === "pose" || t === "light" ? "pointer" : "crosshair"; }
 for (const [id, n] of Object.entries(TOOLS)) $(id).onclick = () => setTool(n);
 const sw = $("swatches"); for (const c of COLORS) { const b = el("button", { className: "sw" + (c === S.color ? " on" : ""), style: "background:" + c, onclick: () => { S.color = c; [...sw.children].forEach((x) => x.classList.toggle("on", x === b)); } }); sw.append(b); }
 $("uUndo").onclick = () => { S.strokes.pop(); renderRight(); draw(); }; $("uClear").onclick = () => { S.strokes = []; renderRight(); draw(); };
-$("vFit").onclick = () => { fit(); draw(); };
+$("vFit").onclick = () => { if (S.mode3d) P3.fitCam(); else fit(); draw(); }; $("m3d").onclick = () => set3d(!S.mode3d);
 $("oGhost").onchange = (e) => { S.ghost = e.target.checked; draw(); }; $("oLabels").onchange = (e) => { S.labels = e.target.checked; draw(); }; $("oGrid").onchange = (e) => { S.grid = e.target.checked; draw(); };
 $("play").onclick = () => { S.playing = !S.playing; $("play").textContent = S.playing ? "pause" : "play"; if (S.playing && S.pitch && S.t >= S.pitch.timeline.t1 - 0.01) setT(S.pitch.timeline.t0); };
 $("loop").onclick = () => { S.loop = !S.loop; $("loop").className = S.loop ? "on" : ""; };
 $("scrub").oninput = (e) => { const T = S.pitch ? S.pitch.timeline : { t0: 0, t1: 1 }; setT(T.t0 + (e.target.value / 1000) * (T.t1 - T.t0), true); };
 $("tt").onchange = (e) => setT(parseFloat(e.target.value) || 0);
 $("spd").onchange = (e) => { S.speed = +e.target.value; };
-$("tabPitch").onclick = () => { S.tab = "pitch"; renderRight(); }; $("tabThread").onclick = () => { S.tab = "thread"; renderRight(); }; $("tabEntry").onclick = () => { S.tab = "entry"; renderRight(); };
+$("tabPitch").onclick = () => { S.tab = "pitch"; renderRight(); }; $("tabThread").onclick = () => { S.tab = "thread"; renderRight(); }; $("tabEntry").onclick = () => { S.tab = "entry"; renderRight(); }; $("tabRig").onclick = () => { S.tab = "rig"; renderRight(); };
 $("search").oninput = (e) => { S.filter.s = e.target.value; renderQueue(); if (S.tab === "pitch") renderRight(); };
 $("fopen").onchange = (e) => { S.filter.open = e.target.checked; renderQueue(); }; $("fsub").onchange = (e) => { S.filter.sub = e.target.checked; renderQueue(); }; $("fdone").onchange = (e) => { S.filter.done = e.target.checked; renderQueue(); };
 $("reconnect").onclick = connect;
 addEventListener("keydown", (e) => { if (/INPUT|TEXTAREA|SELECT/.test((e.target.tagName || ""))) return; const k = e.key.toLowerCase();
-  if (k === "v") setTool("view"); else if (k === "d") setTool("pen"); else if (k === "l") setTool("line"); else if (k === "a") setTool("arrow"); else if (k === "o") setTool("circle"); else if (k === "t") setTool("text"); else if (k === "e") setTool("erase");
+  if (k === "v") setTool("view"); else if (k === "d") setTool("pen"); else if (k === "l") setTool("line"); else if (k === "a") setTool("arrow"); else if (k === "o") setTool("circle"); else if (k === "t") setTool("text"); else if (k === "e") setTool("erase"); else if (k === "p") setTool("pose"); else if (k === "g") setTool("light"); else if (k === "3") set3d(!S.mode3d);
   else if (k === " ") { e.preventDefault(); $("play").click(); } else if (k === "f") { fit(); draw(); } else if (k === "z" && (e.ctrlKey || e.metaKey)) { S.strokes.pop(); renderRight(); draw(); } else if (k === "arrowleft") setT(S.t - 0.1); else if (k === "arrowright") setT(S.t + 0.1); });
 // ---- panels: every panel can be hidden (button, hotkey, Escape) and the choice is remembered; hidden panels give their space back
 const PANELS = { queue: { key: "q", cls: "h-queue" }, tools: { key: "h", cls: "h-tools" }, bar: { key: "b", cls: "h-bar" }, side: { key: "r", cls: "h-side" } };
