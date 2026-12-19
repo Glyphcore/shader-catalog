@@ -18,7 +18,14 @@
   aside { width:250px; flex:none; } aside.right { width:360px; } #center { flex:1 1 0; }
   body.h-queue aside:not(.right) { display:none; }
   body.h-side aside.right { display:none; }
-  body.h-tools #tools { display:none; } body.h-bar #bar { display:none; }
+  body.h-tools #tools { display:none; } body.h-bar #bar { display:none; } body.h-entity #epanel { display:none; }
+  #epanel { flex:none; height:min(44vh,400px); background:var(--panel); border-top:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
+  #ehead { display:flex; gap:10px; align-items:center; padding:4px 10px; border-bottom:1px solid var(--line); } #ehead select { width:auto; } #ehead .dim { flex:1; }
+  #ebody { display:grid; grid-template-columns: minmax(260px,1.2fr) minmax(220px,1fr) minmax(220px,1fr) minmax(200px,.9fr); flex:1; min-height:0; }
+  .ec { overflow:auto; min-height:0; border-right:1px solid var(--line); } .ec:first-child { display:flex; flex-direction:column; overflow:hidden; } #ecvw { flex:1 1 0; position:relative; min-height:0; } #ecv { position:absolute; inset:0; width:100%; height:100%; background:#0b0e14; }
+  .cat, .act { margin:4px 8px; padding:4px 7px; border:1px solid var(--line); border-radius:5px; background:#10151d; } .cat.sel { border-color:#4a78b3; } .act.claude { border-color:#36507a; background:#101a2a; }
+  .ec input[type=number] { background:#0b0f15; color:var(--txt); border:1px solid var(--line); border-radius:4px; padding:3px; }
+  @media (max-width: 900px) { #epanel { height:70vh; } #ebody { grid-template-columns: 1fr; overflow:auto; } .ec { overflow:visible; } #ecvw { height:260px; flex:none; } }
   .pbtn { font-size:12px; padding:2px 8px; } .pbtn.off { opacity:.55; }
   @media (max-width: 900px) { main { flex-direction:column; } #center { flex:1 1 55vh; min-height:260px; } aside, aside.right { width:auto; max-height:34vh; border:0; border-top:1px solid var(--line); } aside.right { order:3; } }
   aside { background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
@@ -68,7 +75,7 @@
 <body>
 <header>
   <b>PITCH</b><span class="dim">what Claude proposes, with what it is built from, and your answer</span>
-  <span id="panels"><button class="pbtn" data-p="queue" title="Q: queue">queue</button> <button class="pbtn" data-p="tools" title="H: drawing tools bar">tools</button> <button class="pbtn" data-p="bar" title="B: time bar">time</button> <button class="pbtn" data-p="side" title="R: pitch / thread / entry panel">panel</button></span>
+  <span id="panels"><button class="pbtn" data-p="queue" title="Q: queue">queue</button> <button class="pbtn" data-p="tools" title="H: drawing tools bar">tools</button> <button class="pbtn" data-p="bar" title="B: time bar">time</button> <button class="pbtn" data-p="entity" title="N: the panel for one entity (a rig): isolated editor, named poses and autos, its actions over time">entity</button> <button class="pbtn" data-p="side" title="R: pitch / thread / entry panel">panel</button></span>
   <div id="conn"><span class="dot"></span><span id="connmsg">not connected</span><button id="reconnect">connect</button></div>
 </header>
 <main>
@@ -101,6 +108,7 @@
       <span class="dim" id="coord"></span>
     </div>
     <div id="stage"><canvas id="cv"></canvas><div id="tip"></div></div>
+    <div id="epanel"></div>
     <div id="bar">
       <button id="play">play</button><button id="loop" class="on">loop</button>
       <input id="scrub" type="range" min="0" max="1000" value="0">

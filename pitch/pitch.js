@@ -10,7 +10,7 @@ const S = {
   t: 0, playing: false, loop: true, speed: 1, last: 0,
   view: { sx: 1, ox: 0, oy: 0 },            // px per unit, and the screen position of world (0,0)
   tool: "view", color: COLORS[0], strokes: [], draw: null, sel: null, hover: null, showEntry: null,
-  tab: "pitch", mode3d: false, attachMine: false, ghost: true, labels: true, grid: true, hidden: new Set(), decision: "changes",
+  tab: "pitch", catalog: [], mode3d: false, attachMine: false, ghost: true, labels: true, grid: true, hidden: new Set(), decision: "changes",
   draftText: "", draftKind: "note", details: "", filter: { s: "", open: true, sub: true, done: false },
 };
 
@@ -44,7 +44,7 @@ async function connect() {
     const h = await fetch(`http://127.0.0.1:${S.conn.port}/api/health`, { headers: { "X-Pitch-Token": S.conn.token } }).then((r) => r.json());
     if (!h.auth) { setConn(false, "server found, token refused"); showConnect("The server is up, but it did not accept this token. Open the link from `pitch.py link` again."); return; }
     setConn(true, "connected, port " + S.conn.port); S.seq = h.seq;
-    await refreshList(); if (!S.cur && S.list.length) select(S.list[S.list.length - 1].id); else if (S.cur) await loadPitch(S.cur);
+    await loadCatalog(); await refreshList(); if (!S.cur && S.list.length) select(S.list[S.list.length - 1].id); else if (S.cur) await loadPitch(S.cur);
     poll();
   } catch (e) {
     setConn(false, "no server on port " + S.conn.port);
@@ -59,6 +59,7 @@ async function poll() {
     try {
       const r = await api("GET", `/api/changes?since=${S.seq}&wait=25`, undefined, sig);
       S.seq = r.seq;
+      if (r.events.some((e) => e.type === "catalog")) await loadCatalog();
       if (r.events.length) { await refreshList(); if (S.cur && r.events.some((e) => e.id === S.cur)) await loadPitch(S.cur, true); }
     } catch (e) { if (sig.aborted) return; setConn(false, "lost the server"); setTimeout(connect, 3000); return; }
   }
@@ -75,6 +76,7 @@ function showConnect(msg) {
 }
 
 // ---- queue --------------------------------------------------------------------------------------------------------------------------
+async function loadCatalog() { try { S.catalog = await api("GET", "/api/catalog"); } catch (e) { S.catalog = []; } P3.catalogChanged(); }
 async function refreshList() { S.list = await api("GET", "/api/pitches"); renderQueue(); }
 function renderQueue() {
   const q = $("queue"); q.textContent = "";
@@ -96,7 +98,7 @@ async function loadPitch(id, keep) {
   const r = await api("GET", "/api/pitches/" + id);
   const first = !keep || !S.pitch || S.pitch.id !== id;
   S.pitch = r.pitch; S.thread = r.thread;
-  if (first) { S.t = r.pitch.timeline.t0; S.hidden = new Set(r.pitch.layers.filter((l) => l.visible === false).map((l) => l.id)); S.mode3d = r.pitch.view.kind === "3d"; P3.reset(); fit(); S.playing = false; $("play").textContent = "play"; sync3d(); }
+  if (first) { S.t = r.pitch.timeline.t0; S.hidden = new Set(r.pitch.layers.filter((l) => l.visible === false).map((l) => l.id)); S.mode3d = r.pitch.view.kind === "3d"; P3.reset(); P3.refreshEntity(); fit(); S.playing = false; $("play").textContent = "play"; sync3d(); }
   buildMarks(); renderRight(); renderQueue(); draw();
 }
 
@@ -126,7 +128,8 @@ function fit() {
   const sx = Math.min(r.width / (x1 - x0), r.height / (y1 - y0)) * 0.92; S.view.sx = sx;
   S.view.ox = r.width / 2 - ((x0 + x1) / 2) * sx; S.view.oy = r.height / 2 + ((y0 + y1) / 2) * sx;
 }
-function draw() {
+function draw() { drawMain(); P3.drawEntity(); }
+function drawMain() {
   const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1; ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, r.width, r.height);
   ctx.fillStyle = "#0b0e14"; ctx.fillRect(0, 0, r.width, r.height);
   const P = S.pitch; if (!P) { ctx.fillStyle = "#8b93a3"; ctx.font = "14px system-ui"; ctx.fillText(S.ok ? "pick a pitch" : "not connected", 20, 30); return; }
@@ -347,7 +350,7 @@ function renderEntry(rp, P) {
 // ---- 3D mode ------------------------------------------------------------------------------------------------------------------------
 function sync3d() { $("m3d").className = S.mode3d ? "on" : ""; $("m3d").textContent = S.mode3d ? "3D (orbit)" : "top view"; $("oGrid").parentElement.style.display = ""; }
 function set3d(on) { S.mode3d = on; if (on) P3.fitCam(); else if (S.tool === "pose" || S.tool === "light") setTool("view"); sync3d(); fit(); buildMarks(); draw(); }
-P3.init({ draw: () => draw(), right: () => renderRight(), marks: () => buildMarks(), setT: (t) => setT(t), inT });
+P3.init({ draw: () => draw(), right: () => renderRight(), marks: () => buildMarks(), setT: (t) => setT(t), inT, showEntity: () => togglePanel("entity", false), hideEntity: () => togglePanel("entity", true) });
 // ---- wiring -------------------------------------------------------------------------------------------------------------------------------
 const TOOLS = { tView: "view", tPose: "pose", tLight: "light", tPen: "pen", tLine: "line", tArrow: "arrow", tCircle: "circle", tText: "text", tErase: "erase" };
 function setTool(t) { if ((t === "pose" || t === "light") && !S.mode3d) set3d(true); S.tool = t; for (const [id, n] of Object.entries(TOOLS)) $(id).className = n === t ? "on" : ""; cv.style.cursor = t === "view" ? "grab" : t === "pose" || t === "light" ? "pointer" : "crosshair"; }
@@ -369,7 +372,7 @@ addEventListener("keydown", (e) => { if (/INPUT|TEXTAREA|SELECT/.test((e.target.
   if (k === "v") setTool("view"); else if (k === "d") setTool("pen"); else if (k === "l") setTool("line"); else if (k === "a") setTool("arrow"); else if (k === "o") setTool("circle"); else if (k === "t") setTool("text"); else if (k === "e") setTool("erase"); else if (k === "p") setTool("pose"); else if (k === "g") setTool("light"); else if (k === "3") set3d(!S.mode3d);
   else if (k === " ") { e.preventDefault(); $("play").click(); } else if (k === "f") { fit(); draw(); } else if (k === "z" && (e.ctrlKey || e.metaKey)) { S.strokes.pop(); renderRight(); draw(); } else if (k === "arrowleft") setT(S.t - 0.1); else if (k === "arrowright") setT(S.t + 0.1); });
 // ---- panels: every panel can be hidden (button, hotkey, Escape) and the choice is remembered; hidden panels give their space back
-const PANELS = { queue: { key: "q", cls: "h-queue" }, tools: { key: "h", cls: "h-tools" }, bar: { key: "b", cls: "h-bar" }, side: { key: "r", cls: "h-side" } };
+const PANELS = { entity: { key: "n", cls: "h-entity" }, queue: { key: "q", cls: "h-queue" }, tools: { key: "h", cls: "h-tools" }, bar: { key: "b", cls: "h-bar" }, side: { key: "r", cls: "h-side" } };
 const mobile = () => matchMedia("(max-width: 900px)").matches;
 let hiddenP = {}; try { hiddenP = JSON.parse(localStorage.getItem("pitch.panels") || "{}"); } catch (e) { hiddenP = {}; }
 function applyPanels() {
@@ -377,15 +380,17 @@ function applyPanels() {
   try { localStorage.setItem("pitch.panels", JSON.stringify(hiddenP)); } catch (e) { /* ignore */ }
   requestAnimationFrame(() => { size(); fit(); draw(); });
 }
-function togglePanel(n, to) { hiddenP[n] = to === undefined ? !hiddenP[n] : to; applyPanels(); }
+function togglePanel(n, to) { hiddenP[n] = to === undefined ? !hiddenP[n] : to; applyPanels(); if (n === "entity" && !hiddenP.entity) P3.refreshEntity(); }
 document.querySelectorAll("[data-p]").forEach((b) => { b.onclick = () => togglePanel(b.dataset.p); });
-const escOrder = ["side", "queue", "tools", "bar"];
+const escOrder = ["entity", "side", "queue", "tools", "bar"];
 addEventListener("keydown", (e) => {
   if (e.key === "Escape") { if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName || "")) { e.target.blur(); return; } const n = escOrder.find((x) => !hiddenP[x]); if (n) togglePanel(n, true); return; }
   if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName || "") || e.ctrlKey || e.metaKey) return;
   const n = Object.keys(PANELS).find((x) => PANELS[x].key === e.key.toLowerCase()); if (n) togglePanel(n);
 });
 if (mobile() && hiddenP.queue === undefined) hiddenP.queue = true;
+if (hiddenP.entity === undefined) hiddenP.entity = true;
+P3.mountEntity($("epanel"));
 applyPanels();
 addEventListener("resize", size); new ResizeObserver(size).observe($("stage"));
 window.__pitch = S;                     // for tests

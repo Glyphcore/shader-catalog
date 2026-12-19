@@ -19,6 +19,7 @@ const P3 = (() => {
   const OWN_COLORS = ["#ffffff", "#ffd23f", "#4cc9f0", "#c77dff", "#5fcf8a", "#ff9a2e"];
   const KINDS = { beam: { spread: 4, label: "beam (tight)" }, spot: { spread: 16, label: "spot" }, wash: { spread: 55, label: "wash (wide)" } };
 
+  let g = null;
   const M = {
     cam: { yaw: 0.55, pitch: 0.42, dist: 34, pivot: [0, 1.5, 0], fov: 40 },
     mine: { rigs: {}, own: [], fixtures: [] },
@@ -29,12 +30,14 @@ const P3 = (() => {
   };
 
   // ---- camera ------------------------------------------------------------------------------------------------------------------------
-  function mkcam(w, h) {
-    const c = M.cam, cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
+  function makeC(c, w, h) {
+    const cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
     const eye = V.add(c.pivot, V.mul([Math.sin(c.yaw) * cp, sp, Math.cos(c.yaw) * cp], c.dist));
     const f = V.unit(V.sub(c.pivot, eye)); let r = V.cross(f, [0, 1, 0]); if (V.len(r) < 1e-5) r = [1, 0, 0]; r = V.unit(r);
-    M.C = { eye, r, u: V.cross(r, f), f, focal: .5 * h / Math.tan(c.fov * Math.PI / 360), cx: w / 2, cy: h / 2, w, h };
+    return { eye, r, u: V.cross(r, f), f, focal: .5 * h / Math.tan((c.fov || 40) * Math.PI / 360), cx: w / 2, cy: h / 2, w, h };
   }
+  function mkcam(w, h) { M.C = makeC(M.cam, w, h); }
+  function withCam(ctx, cam, w, h, fn) { const sg = g, sC = M.C; g = ctx; M.C = makeC(cam, w, h); try { return fn(); } finally { g = sg; M.C = sC; } }
   const toView = (p) => { const C = M.C, d = V.sub(p, C.eye); return [V.dot(d, C.r), V.dot(d, C.u), V.dot(d, C.f)]; };
   const toScr = (v) => [M.C.cx + v[0] * M.C.focal / v[2], M.C.cy - v[1] * M.C.focal / v[2]];
   const proj = (p) => { const v = toView(p); return v[2] < .1 ? null : toScr(v); };
@@ -79,16 +82,43 @@ const P3 = (() => {
     return lerpPose(keys[lo].p, keys[hi].p, (t - keys[lo].t) / (keys[hi].t - keys[lo].t || 1));
   }
   const bump = (u) => (u >= 1 ? 0 : .5 * (1 + Math.cos(Math.PI * u)));
-  function basePose(rig, t) { return rig.own ? keyPose(rig.keys, t, true) || rig.rest || HUMAN.rest : keyPose(rig.keys, t, false, rig.gap); }
+  function basePose(rig, t) { return rig.own ? rig.rest : keyPose(rig.keys, t, false, rig.gap); }
+  // actions: what is asked of a rig on top of its own motion. A pose action hits a shape at t (blends in over win, holds for hold, blends out over win);
+  // an auto action plays a clip from t (speed, loop). Shapes are hips-relative, so they follow the rig wherever its hips are.
+  const catItem = (id) => (S.catalog || []).find((c) => c.id === id);
+  function mirrorRel(rel, joints) {
+    const idx = joints.map((n) => { const m = n.startsWith("l_") ? "r_" + n.slice(2) : n.startsWith("r_") ? "l_" + n.slice(2) : n; const k = joints.indexOf(m); return k < 0 ? joints.indexOf(n) : k; });
+    return rel.map((_, i) => { const q = rel[idx[i]]; return [-q[0], q[1], q[2]]; });
+  }
+  function actData(a, rig) {                       // the shape (pose) or clip (auto) of an action: inline, else from the catalog
+    const c = a.ref ? catItem(a.ref) : null; let rel = a.rel || (c && c.rel), keys = a.keys || (c && c.keys), dur = a.dur || (c && c.dur) || 1;
+    if (a.mirror) { if (rel) rel = mirrorRel(rel, rig.joints); if (keys) keys = keys.map((k) => ({ t: k.t, rel: mirrorRel(k.rel, rig.joints) })); }
+    return { rel, keys, dur };
+  }
+  function sampleClip(keys, tau) {
+    if (tau <= keys[0].t) return keys[0].rel; const n = keys.length - 1; if (tau >= keys[n].t) return keys[n].rel;
+    let lo = 0, hi = n; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (keys[m].t <= tau) lo = m; else hi = m; }
+    return lerpPose(keys[lo].rel, keys[hi].rel, (tau - keys[lo].t) / (keys[hi].t - keys[lo].t || 1));
+  }
+  function applyActions(rig, out, t, list) {
+    for (const a of list || []) {
+      const d = actData(a, rig); let rel = null, w = 0;
+      if (a.kind === "auto") {
+        if (!d.keys || !d.keys.length) continue; const sp = a.speed || 1, span = a.span || d.dur / sp, f = 0.25;
+        const du = t < a.t ? (a.t - t) / f : t > a.t + span ? (t - a.t - span) / f : 0; w = bump(du); if (w <= 0) continue;
+        let tau = (t - a.t) * sp; tau = a.loop ? ((tau % d.dur) + d.dur) % d.dur : clamp(tau, 0, d.dur); rel = sampleClip(d.keys, tau);
+      } else {
+        if (!d.rel) continue; const win = a.win || 0.5, hold = a.hold || 0, u = t < a.t ? (a.t - t) / win : Math.max(0, t - a.t - hold) / win; w = bump(u); if (w <= 0) continue; rel = d.rel;
+      }
+      const h0 = out[0]; out = out.map((p, i) => V.add(p, V.mul(V.sub(V.add(h0, rel[i]), p), w)));
+    }
+    return out;
+  }
+  const myActions = (rig) => (rig.own ? rig.actions : (M.mine.rigs[rig.id] || {}).actions) || [];
   function poseAt(rig, t, useMine) {
     const base = basePose(rig, t); if (!base) return null;
-    const mk = !rig.own && (useMine === undefined ? M.useMine : useMine) && M.mine.rigs[rig.id]; if (!mk || !mk.keys.length) return base;
-    let out = base.map((p) => p.slice());
-    for (const k of mk.keys) {
-      const w = bump(Math.abs(t - k.t) / (k.win || M.win)); if (w <= 0) continue;
-      const b = basePose(rig, k.t); if (!b) continue;
-      out = out.map((p, i) => V.add(p, V.mul(V.sub(k.p[i], b[i]), w)));
-    }
+    let out = base.map((p) => p.slice()); if (rig.actions && !rig.own) out = applyActions(rig, out, t, rig.actions);     // Claude's proposed actions
+    if (useMine === undefined ? M.useMine : useMine) out = applyActions(rig, out, t, myActions(rig));
     return out;
   }
   function parents(rig) { const par = new Array(rig.joints.length).fill(-1), seen = new Set([0]), q = [0]; while (q.length) { const a = q.shift(); for (const [x, y] of rig.bones) { const o = x === a ? y : y === a ? x : -1; if (o >= 0 && !seen.has(o)) { seen.add(o); par[o] = a; q.push(o); } } } return par; }
@@ -144,13 +174,16 @@ const P3 = (() => {
 
   // ---- state kept for the owner ----------------------------------------------------------------------------------------------------------
   const mkey = () => "pitch.mine." + (S.cur || "none");
-  function loadMine() { try { M.mine = JSON.parse(localStorage.getItem(mkey()) || "null") || { rigs: {}, own: [], fixtures: [] }; } catch (e) { M.mine = { rigs: {}, own: [], fixtures: [] }; } M.mine.rigs = M.mine.rigs || {}; M.mine.own = M.mine.own || []; M.mine.fixtures = M.mine.fixtures || []; }
+  function loadMine() { try { M.mine = JSON.parse(localStorage.getItem(mkey()) || "null") || { rigs: {}, own: [], fixtures: [] }; } catch (e) { M.mine = { rigs: {}, own: [], fixtures: [] }; } M.mine.rigs = M.mine.rigs || {}; M.mine.own = M.mine.own || []; M.mine.fixtures = M.mine.fixtures || []; migrate(M.mine); }
+  function migrate(m) {                           // older saves kept absolute pose keys; they are pose actions now
+    for (const k of Object.values(m.rigs)) if (k.keys && !k.actions) { k.actions = k.keys.map((x) => ({ t: x.t, kind: "pose", name: "drag", rel: x.p.map((q) => V.sub(q, x.p[0]).map(r3)), win: x.win || 1, hold: 0 })); delete k.keys; }
+    for (const r of m.own) if (!r.actions) { r.actions = (r.keys || []).slice(1).map((x) => ({ t: x.t, kind: "pose", name: "drag", rel: x.p.map((q) => V.sub(q, x.p[0]).map(r3)), win: 0.5, hold: 0 })); delete r.keys; }
+  }
   function saveMine() { try { localStorage.setItem(mkey(), JSON.stringify(M.mine)); } catch (e) { /* ignore */ } }
-  const mineCount = () => { let n = M.mine.own.length + M.mine.fixtures.length; for (const k of Object.values(M.mine.rigs)) n += k.keys.length; return n; };
-  function changed() { saveMine(); H.marks(); H.right(); H.draw(); }
+  const mineCount = () => { let n = M.mine.own.length + M.mine.fixtures.length; for (const k of Object.values(M.mine.rigs)) n += (k.actions || []).length; for (const r of M.mine.own) n += (r.actions || []).length; return n; };
+  function changed() { saveMine(); H.marks(); H.right(); refreshEntity(); H.draw(); }
 
   // ---- drawing -------------------------------------------------------------------------------------------------------------------------------
-  let g = null;
   function line3(a, b, col, w, alpha) { const s = clipSeg(a, b); if (!s) return; g.globalAlpha = alpha == null ? 1 : alpha; g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(...s[0]); g.lineTo(...s[1]); g.stroke(); g.globalAlpha = 1; }
   function poly3(pts, col, w, alpha, close, fill) {
     const out = []; for (let i = 0; i < pts.length; i++) { const p = proj(pts[i]); if (p) out.push(p); }
@@ -239,7 +272,7 @@ const P3 = (() => {
     g = ctx; mkcam(r.width, r.height); const P = S.pitch; if (!P) return;
     drawFloor(r.width, r.height);
     if (!M.only) for (const L of P.layers) { if (S.hidden.has(L.id)) continue; for (const it of L.items) drawItem(it, L); }
-    for (const rig of allRigs()) { if (S.hiddenRig && S.hiddenRig.has(rig.id)) continue; if (M.only && !rig.own) continue; const p = poseAt(rig, S.t); if (p) drawRig(rig, p); }
+    for (const rig of allRigs()) { if (S.hiddenRig && S.hiddenRig.has(rig.id)) continue; if (M.only && !rig.own) continue; if (M.isolate && E.rig && rig.id !== E.rig) continue; const p = poseAt(rig, S.t); if (p) drawRig(rig, p); }
     for (const f of allFix()) { if (S.hiddenFix && S.hiddenFix.has(f.id)) continue; if (M.only && !f.own) continue; drawFixture(f); }
     drawStrokes(S.strokes, 1); if (S.draw) drawStrokes([S.draw], 1);
     if (S.showEntry) { const e = S.thread.entries.find((x) => x.id === S.showEntry); if (e && e.sketch) drawStrokes(e.sketch.strokes, 1, true); }
@@ -302,6 +335,7 @@ const P3 = (() => {
     if (d.kind === "joint") {
       const T = dragPoint(px, py, d.grab, e.shiftKey); if (!T) return true;
       const np = moveJoint(d.rig, d.start, d.h.j, T); d.pose = np; d.live = true;
+      if (d.h.j === 0) { if (d.rig.own) { const dl = V.sub(np[0], d.start[0]); d.rig.rest = d.start.map((p) => V.add(p, dl).map(r3)); } H.draw(); return true; }
       setRigKey(d.rig, np, true); H.draw(); return true;
     }
     if (d.kind === "fix") {
@@ -323,11 +357,16 @@ const P3 = (() => {
   }
   function wheel(e, px, py) { e.preventDefault(); const f = Math.exp(e.deltaY * 0.0015); M.cam.dist = clamp(M.cam.dist * f, 1.5, 400); H.draw(); }
 
-  function setRigKey(rig, pose, live) {
-    const P = pose.map((p) => p.map(r3));
-    if (rig.own) { setKey(rig.keys, S.t, { p: P }); }
-    else { const mk = (M.mine.rigs[rig.id] = M.mine.rigs[rig.id] || { keys: [] }); setKey(mk.keys, S.t, { p: P, win: M.win }); }
+  function addAction(rig, act, live) {              // one action of mine on a rig; a pose action at the same time replaces the one that is there
+    const list = rig.own ? rig.actions : ((M.mine.rigs[rig.id] = M.mine.rigs[rig.id] || { actions: [] }).actions);
+    const i = list.findIndex((x) => x.kind === act.kind && Math.abs(x.t - act.t) < 0.02); if (i >= 0) list[i] = Object.assign(list[i], act); else { list.push(act); list.sort((p, q) => p.t - q.t); }
     if (!live) changed();
+  }
+  function setRigKey(rig, pose, live) {            // the pose tool in the big view: a pose action "drag" at the current time
+    const rel = pose.map((p) => V.sub(p, pose[0]).map(r3)), t = Math.round(S.t * 100) / 100;
+    const list = rig.own ? rig.actions : ((M.mine.rigs[rig.id] || { actions: [] }).actions), old = list.find((x) => x.kind === "pose" && Math.abs(x.t - t) < 0.02);
+    addAction(rig, { t, kind: "pose", name: old ? old.name : "drag", rel, win: old ? old.win : M.win, hold: old ? old.hold : 0 }, live);
+    if (rig.own && live === true && pose[0]) { /* hips drag of an own rig moves it: handled by the caller */ }
   }
   function copyFixture(f) {
     const id = "m." + (f.id || "fx") + "." + (M.mine.fixtures.length + 1), st = fixAt(f, S.t);
@@ -343,7 +382,7 @@ const P3 = (() => {
   function addRig() {
     const n = M.mine.own.length, P = S.pitch, [x0, y0, x1, y1] = P.view.bounds, cx = (x0 + x1) / 2, cz = -(y0 + y1) / 2;
     const off = [cx + (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 1.4, 0, cz], rest = HUMAN.rest.map((p) => V.add(p, off).map(r3));
-    const id = "m.rig" + (n + 1); M.mine.own.push({ id, label: "my rig " + (n + 1), color: OWN_COLORS[n % OWN_COLORS.length], joints: HUMAN.joints, bones: HUMAN.bones, rest, keys: [{ t: 0, p: rest }] });
+    const id = "m.rig" + (n + 1); M.mine.own.push({ id, label: "my rig " + (n + 1), color: OWN_COLORS[n % OWN_COLORS.length], joints: HUMAN.joints, bones: HUMAN.bones, rest, actions: [] });
     M.rigSel = id; changed();
   }
 
@@ -358,11 +397,11 @@ const P3 = (() => {
     const pl = el("select", { onchange: () => { M.plane = pl.value; } }); for (const [v, t] of [["floor", "drawing lands on the floor"], ["screen", "drawing lands on the screen plane (in the air)"]]) pl.append(el("option", { value: v, textContent: t, selected: M.plane === v })); rp.append(el("div", { className: "row" }, pl));
     // rigs
     rp.append(sec("Rigs (pose tool: P)"));
-    rp.append(el("div", { className: "dim", style: "padding:0 10px", textContent: "Pick the pose tool, drag a joint (shift: along the floor). It writes a key of yours at the current time; the rig blends into it over the window, so Claude's motion stays around it. Orbit to change depth, or type the numbers." }));
+    rp.append(el("div", { className: "dim", style: "padding:0 10px", textContent: "Select a rig and open its panel: an isolated editor for just that entity, with named poses and autos from the catalog. In the big view the pose tool still drags a joint straight into a pose action (shift: along the floor)." }));
     S.hiddenRig = S.hiddenRig || new Set();
     for (const rig of allRigs()) {
       const eye = el("input", { type: "checkbox", checked: !S.hiddenRig.has(rig.id), onchange: () => { eye.checked ? S.hiddenRig.delete(rig.id) : S.hiddenRig.add(rig.id); H.draw(); } });
-      const nk = rig.own ? rig.keys.length : (M.mine.rigs[rig.id] ? M.mine.rigs[rig.id].keys.length : 0);
+      const nk = myActions(rig).length;
       const row = el("div", { className: "el" + (M.rigSel === rig.id ? " sel" : "") }, eye, el("span", { className: "sw2", style: "background:" + (rig.color || "#fff") }), el("span", { textContent: (rig.own ? "(mine) " : "") + (rig.label || rig.id) }), el("span", { className: "dim", textContent: nk ? ` ${nk} key${nk > 1 ? "s" : ""} of mine` : "" }));
       row.onclick = (e) => { if (e.target === eye) return; M.rigSel = rig.id; const pose = poseAt(rig, S.t); if (pose) M.cam.pivot = pose[0].slice(); H.right(); H.draw(); }; rp.append(row);
     }
@@ -376,14 +415,8 @@ const P3 = (() => {
         rp.append(el("div", { className: "row" }, sj));
         if (j != null) rp.append(el("div", { className: "row" }, ...["x", "y", "z"].map((ax, k) => el("label", {}, ax + " ", num(pose[j][k], (v) => { const T = pose[j].slice(); T[k] = v; setRigKey(rig, moveJoint(rig, pose, j, T)); }))), el("span", { className: "dim", textContent: "m" })));
       }
-      const keys = rig.own ? rig.keys : (M.mine.rigs[rig.id] ? M.mine.rigs[rig.id].keys : []);
-      if (keys.length) {
-        rp.append(el("div", { className: "dim", style: "padding:2px 10px", textContent: rig.own ? "my keys (the rig moves between them)" : "my keys (each blends in and out over its window)" }));
-        for (const k of keys) rp.append(el("div", { className: "row" }, el("button", { textContent: `${k.t.toFixed(2)} s`, onclick: () => H.setT(k.t) }),
-          rig.own ? "" : el("label", {}, "window ", num(k.win || M.win, (v) => { k.win = clamp(v, 0.1, 20); changed(); }, 48), " s"),
-          el("button", { textContent: "x", title: "delete this key", onclick: () => { const arr = keys; arr.splice(arr.indexOf(k), 1); if (!rig.own && !arr.length) delete M.mine.rigs[rig.id]; changed(); } })));
-        if (!rig.own) rp.append(el("div", { className: "row" }, el("button", { textContent: "clear all my edits of this rig", onclick: () => { delete M.mine.rigs[rig.id]; changed(); } })));
-      }
+      const na = myActions(rig).length;
+      rp.append(el("div", { className: "row" }, el("button", { className: "primary", textContent: "open the panel for " + (rig.label || rig.id), onclick: () => openEntity(rig.id) }), el("span", { className: "dim", textContent: na ? `${na} action${na > 1 ? "s" : ""} of mine` : "" })));
     }
     // lights
     rp.append(sec("Light concept (light tool: G)"));
@@ -422,20 +455,180 @@ const P3 = (() => {
     rp.append(el("div", { className: "row" }, el("button", { className: "primary", textContent: "add them to my entry", disabled: !mineCount(), onclick: () => { S.attachMine = true; S.tab = "entry"; H.right(); } }), el("button", { textContent: "discard all of mine", disabled: !mineCount(), onclick: () => { if (confirm("Discard every pose key, rig and fixture of yours on this pitch?")) { M.mine = { rigs: {}, own: [], fixtures: [] }; M.sel = null; changed(); } } })));
   }
 
+  // ---- the entity panel: one rig on its own, with a working pose, named poses and autos from the catalog, and the actions asked of it ---------------------------
+  const E = { rig: null, W: null, dirty: false, mirror: false, sel: null, loaded: null, loadedRef: null, preview: null, tab: "poses", q: "", t0: null, t1: null, win: 0.5, hold: 0, incl: true,
+    name: "", tags: "", aname: "", atags: "", cam: { yaw: 0.55, pitch: 0.22, dist: 3.6, pivot: [0, 0.9, 0], fov: 40 }, root: null, cv: null, drag: null, loop: false, xyz: [], note: "" };
+  const jointKey = (r) => r.joints.join(",");
+  const compat = (it, rig) => it.joints && it.joints.join(",") === jointKey(rig);
+  const rigNow = () => (E.rig ? rigById(E.rig) : null);
+  function fallbackPose(rig) { return poseAt(rig, S.t) || (rig.keys && rig.keys.length ? keyPose(rig.keys, S.t, true) : rig.rest) || HUMAN.rest; }
+  function previewPose(rig) {
+    const it = catItem(E.preview.id); if (!it) return null; const base = basePose(rig, S.t) || fallbackPose(rig), el_ = (performance.now() - E.preview.start) / 1000, d = it.dur || 1;
+    const rel = it.kind === "auto" ? sampleClip(E.mirror ? it.keys.map((k) => ({ t: k.t, rel: mirrorRel(k.rel, rig.joints) })) : it.keys, el_ % d) : (E.mirror ? mirrorRel(it.rel, rig.joints) : it.rel);
+    return rel.map((r) => V.add(base[0], r));
+  }
+  function loadPoseInto(it) {
+    const rig = rigNow(); if (!rig || !compat(it, rig)) return; const base = (E.W || fallbackPose(rig))[0];
+    const rel = E.mirror ? mirrorRel(it.rel, rig.joints) : it.rel; E.W = rel.map((r) => V.add(base, r)); E.dirty = true; E.loaded = it.name; E.loadedRef = it.id; E.preview = null; refreshEntity(); H.draw();
+  }
+  function hitPose() {                              // place the working pose at the current time as a pose action
+    const rig = rigNow(); if (!rig || !E.W) return; const rel = E.W.map((p) => V.sub(p, E.W[0]).map(r3));
+    addAction(rig, { t: Math.round(S.t * 100) / 100, kind: "pose", name: E.loaded || "custom pose", ref: E.loadedRef || undefined, rel, win: E.win, hold: E.hold });
+    if (E.loadedRef) api("PUT", "/api/catalog/" + E.loadedRef, { use: true }).catch(() => {});
+    E.dirty = false; E.note = "placed at " + S.t.toFixed(2) + " s"; changed();
+  }
+  function placeFromCatalog(it) {
+    const rig = rigNow(); if (!rig || !compat(it, rig)) return; const t = Math.round(S.t * 100) / 100;
+    if (it.kind === "pose") addAction(rig, { t, kind: "pose", name: it.name, ref: it.id, rel: it.rel, win: E.win, hold: E.hold, mirror: E.mirror || undefined });
+    else addAction(rig, { t, kind: "auto", name: it.name, ref: it.id, keys: it.keys, dur: it.dur, loop: E.loop || undefined, speed: 1, mirror: E.mirror || undefined });
+    api("PUT", "/api/catalog/" + it.id, { use: true }).catch(() => {}); E.dirty = false; E.note = `${it.name} placed at ${t.toFixed(2)} s`; changed();
+  }
+  async function saveCatalog(rec) {
+    try { const r = await api("POST", "/api/catalog", rec); S.catalog = [...(S.catalog || []), r]; E.note = `saved to the catalog as ${r.id}: ${r.name}`; return r; }
+    catch (e) { E.note = "could not save: " + e.message; } finally { refreshEntity(); }
+  }
+  function savePose() {
+    const rig = rigNow(); if (!rig || !E.W || !E.name.trim()) return;
+    saveCatalog({ kind: "pose", name: E.name.trim(), tags: E.tags.split(",").map((x) => x.trim()).filter(Boolean), desc: `saved from ${S.cur || ""} (${rig.label || rig.id}) at ${S.t.toFixed(2)} s`, joints: rig.joints, bones: rig.bones, rel: E.W.map((p) => V.sub(p, E.W[0]).map(r3)), from: { pitch: S.cur, rig: rig.id, t: +S.t.toFixed(2) } });
+    E.loaded = E.name.trim(); E.name = "";
+  }
+  function captureAuto() {
+    const rig = rigNow(); if (!rig || !E.aname.trim()) return; const t0 = E.t0 == null ? S.t : E.t0, t1 = E.t1 == null ? S.t + 4 : E.t1; if (!(t1 - t0 >= 0.3)) { E.note = "the range must be at least 0.3 s"; refreshEntity(); return; }
+    const keys = []; for (let t = t0; t <= t1 + 1e-6; t += 0.1) { const p = poseAt(rig, t, E.incl); if (p) keys.push({ t: r3(t - t0), rel: p.map((q) => V.sub(q, p[0]).map(r3)) }); }
+    if (keys.length < 4) { E.note = "the rig is not on stage in that range"; refreshEntity(); return; }
+    saveCatalog({ kind: "auto", name: E.aname.trim(), tags: E.atags.split(",").map((x) => x.trim()).filter(Boolean), desc: `captured from ${S.cur || ""} (${rig.label || rig.id}) ${t0.toFixed(1)}-${t1.toFixed(1)} s`, joints: rig.joints, bones: rig.bones, dur: r3(t1 - t0), keys, from: { pitch: S.cur, rig: rig.id, t0: r3(t0), t1: r3(t1) } });
+    E.aname = "";
+  }
+  function openEntity(id) { E.rig = id || E.rig || (allRigs()[0] || {}).id; M.rigSel = E.rig; E.dirty = false; E.W = null; E.loaded = null; E.loadedRef = null; E.preview = null; if (H.showEntity) H.showEntity(); refreshEntity(); H.right(); H.draw(); }
+  function mountEntity(root) {
+    E.root = root; root.textContent = "";
+    E.head = el("div", { id: "ehead" }); E.c1 = el("div", { className: "ec" }); E.c2 = el("div", { className: "ec" }); E.c3 = el("div", { className: "ec" }); E.c4 = el("div", { className: "ec" });
+    E.cv = el("canvas", { id: "ecv" }); E.c1.append(el("div", { id: "ecvw" }, E.cv), el("div", { className: "row", id: "ecvbar" }));
+    root.append(E.head, el("div", { id: "ebody" }, E.c1, E.c2, E.c3, E.c4));
+    wireEntityCanvas(); refreshEntity();
+  }
+  const numIn = (v, on, w, step) => el("input", { type: "number", step: step || 0.05, value: r3(v), style: `width:${w || 56}px`, onchange: (e) => on(parseFloat(e.target.value) || 0) });
+  function refreshEntity() {
+    if (!E.root) return; const rigs = allRigs(), rig = rigNow(); if (!rig && rigs.length) E.rig = rigs[0].id;
+    const R = rigNow(); const h = E.head; h.textContent = "";
+    const sel = el("select", { onchange: () => openEntity(sel.value) }); for (const r of rigs) sel.append(el("option", { value: r.id, textContent: (r.own ? "(mine) " : "") + (r.label || r.id), selected: r.id === E.rig }));
+    const iso = el("input", { type: "checkbox", checked: !!M.isolate, onchange: () => { M.isolate = iso.checked; H.draw(); } });
+    h.append(el("b", { textContent: "ENTITY" }), sel, el("label", {}, iso, "show only this one in the big view"), el("span", { className: "dim", textContent: E.note }), el("button", { textContent: "x", title: "close (N)", onclick: () => H.hideEntity && H.hideEntity() }));
+    for (const c of [E.c2, E.c3, E.c4]) c.textContent = "";
+    // the viewport's bar
+    const bar = E.c1.querySelector("#ecvbar"); bar.textContent = "";
+    for (const [n, y, p] of [["front", 0, 0.1], ["side", Math.PI / 2, 0.1], ["back", Math.PI, 0.1], ["top", 0, 1.5], ["3/4", 0.55, 0.22]]) bar.append(el("button", { textContent: n, onclick: () => { Object.assign(E.cam, { yaw: y, pitch: p }); H.draw(); } }));
+    if (!R) { E.c2.append(el("div", { className: "dim", style: "padding:10px", textContent: "No rig yet. Add one on the Rigs & lights tab (+ my rig), or open a pitch that has rigs." })); return; }
+    const pose = E.W, j = E.sel;
+    // column 2: the working pose
+    E.c2.append(el("h3", { textContent: "Working pose" }), el("div", { className: "row dim", textContent: E.preview ? "previewing " + (catItem(E.preview.id) || {}).name : E.dirty ? "edited" + (E.loaded ? " from " + E.loaded : "") + ": not placed yet" : "following the rig at t = " + S.t.toFixed(2) + " s" }));
+    const sj = el("select", { onchange: () => { E.sel = sj.value === "" ? null : +sj.value; refreshEntity(); H.draw(); } }); sj.append(el("option", { value: "", textContent: "joint (or click one in the view)" })); R.joints.forEach((n, i) => sj.append(el("option", { value: i, textContent: n, selected: i === j })));
+    E.c2.append(el("div", { className: "row" }, sj));
+    E.xyz = []; if (j != null && pose) E.c2.append(el("div", { className: "row" }, ...["x", "y", "z"].map((ax, k) => { const inp = numIn(pose[j][k], (v) => { const T = pose[j].slice(); T[k] = v; E.W = moveJoint(R, pose, j, T); E.dirty = true; refreshEntity(); H.draw(); }); E.xyz.push(inp); return el("label", {}, ax + " ", inp); }), el("span", { className: "dim", textContent: "m (arm or leg follows)" })));
+    const mir = el("input", { type: "checkbox", checked: E.mirror, onchange: () => { E.mirror = mir.checked; } });
+    E.c2.append(el("div", { className: "row" }, el("button", { textContent: "reset to the rig", onclick: () => { E.dirty = false; E.W = null; E.loaded = null; E.loadedRef = null; E.preview = null; refreshEntity(); H.draw(); } }), el("label", {}, mir, "mirror (left/right) when loading or placing")));
+    E.c2.append(el("h3", { textContent: "Place at the current time" }), el("div", { className: "row" }, el("label", {}, "blend ", numIn(E.win, (v) => { E.win = clamp(v, 0.05, 20); }, 48), " s"), el("label", {}, "hold ", numIn(E.hold, (v) => { E.hold = clamp(v, 0, 60); }, 48), " s"),
+      el("button", { className: "primary", textContent: `hit this pose at ${S.t.toFixed(2)} s`, disabled: !E.W, onclick: hitPose })));
+    const nm = el("input", { type: "text", placeholder: "name this pose", value: E.name, oninput: () => { E.name = nm.value; } }), tg = el("input", { type: "text", placeholder: "tags, comma separated", value: E.tags, oninput: () => { E.tags = tg.value; } });
+    E.c2.append(el("h3", { textContent: "Save to the catalog" }), el("div", { className: "row" }, nm), el("div", { className: "row" }, tg, el("button", { textContent: "save as pose", disabled: !E.W, onclick: savePose })));
+    const an = el("input", { type: "text", placeholder: "name this auto (a motion)", value: E.aname, oninput: () => { E.aname = an.value; } }), at = el("input", { type: "text", placeholder: "tags", value: E.atags, oninput: () => { E.atags = at.value; } }), incl = el("input", { type: "checkbox", checked: E.incl, onchange: () => { E.incl = incl.checked; } });
+    E.c2.append(el("div", { className: "row dim", textContent: "Capture a stretch of this rig's motion as an auto:" }), el("div", { className: "row" }, el("label", {}, "from ", numIn(E.t0 == null ? S.t : E.t0, (v) => { E.t0 = v; }, 60, 0.1), " s"), el("button", { textContent: "now", onclick: () => { E.t0 = +S.t.toFixed(2); refreshEntity(); } }), el("label", {}, "to ", numIn(E.t1 == null ? S.t + 4 : E.t1, (v) => { E.t1 = v; }, 60, 0.1), " s"), el("button", { textContent: "now", onclick: () => { E.t1 = +S.t.toFixed(2); refreshEntity(); } })),
+      el("div", { className: "row" }, an), el("div", { className: "row" }, at, el("label", {}, incl, "with my edits"), el("button", { textContent: "capture as auto", onclick: captureAuto })));
+    // column 3: the catalog
+    const cat = (S.catalog || []), q = E.q.toLowerCase(), mine = cat.filter((c) => compat(c, R)), shown = mine.filter((c) => c.kind === (E.tab === "poses" ? "pose" : "auto") && (!q || (c.name + " " + (c.tags || []).join(" ") + " " + (c.desc || "")).toLowerCase().includes(q)));
+    E.c3.append(el("h3", { textContent: `Catalog (${mine.length}${cat.length > mine.length ? ` of ${cat.length} fit this rig` : ""})` }));
+    E.c3.append(el("div", { className: "row" }, el("button", { className: E.tab === "poses" ? "on" : "", textContent: "poses " + mine.filter((c) => c.kind === "pose").length, onclick: () => { E.tab = "poses"; refreshEntity(); } }), el("button", { className: E.tab === "autos" ? "on" : "", textContent: "autos " + mine.filter((c) => c.kind === "auto").length, onclick: () => { E.tab = "autos"; refreshEntity(); } }),
+      el("input", { type: "text", placeholder: "find a name or tag", value: E.q, oninput: (e) => { E.q = e.target.value; clearTimeout(E._qt); E._qt = setTimeout(refreshEntity, 250); }, style: "flex:1" })));
+    if (E.tab === "autos") { const lp = el("input", { type: "checkbox", checked: E.loop, onchange: () => { E.loop = lp.checked; } }); E.c3.append(el("div", { className: "row" }, el("label", {}, lp, "loop when placed (fills the time to the next action or 8 s)"))); }
+    for (const c of shown) {
+      const prev = E.preview && E.preview.id === c.id;
+      E.c3.append(el("div", { className: "cat" + (E.loadedRef === c.id ? " sel" : "") }, el("div", { className: "row", style: "padding:0" }, el("b", { textContent: c.name }), el("span", { className: "dim", textContent: ` ${c.kind === "auto" ? c.dur.toFixed(1) + " s · " : ""}${(c.tags || []).join(", ")} · ${c.by === "claude" ? "Claude" : "me"} · used ${c.uses || 0}` })),
+        el("div", { className: "row", style: "padding:2px 0 0" }, c.kind === "pose" ? el("button", { textContent: "load", title: "put it in the working pose", onclick: () => loadPoseInto(c) }) : "",
+          el("button", { textContent: prev ? "stop" : "preview", onclick: () => { E.preview = prev ? null : { id: c.id, start: performance.now() }; if (E.preview) previewLoop(); refreshEntity(); } }),
+          el("button", { className: "primary", textContent: `place at ${S.t.toFixed(1)} s`, onclick: () => placeFromCatalog(c) }),
+          el("button", { textContent: "x", title: "delete from the catalog", onclick: async () => { if (!confirm(`Delete "${c.name}" from the catalog?`)) return; try { await api("DELETE", "/api/catalog/" + c.id); S.catalog = S.catalog.filter((x) => x.id !== c.id); } catch (e) { E.note = e.message; } refreshEntity(); } }))));
+    }
+    if (!shown.length) E.c3.append(el("div", { className: "dim", style: "padding:8px 10px", textContent: mine.length ? "nothing matches" : "nothing in the catalog fits this rig yet: capture an auto or save a pose" }));
+    // column 4: the actions asked of this rig
+    E.c4.append(el("h3", { textContent: "Actions on this rig, over time" }));
+    const mk = (a, mineRow) => {
+      const list = mineRow ? myActions(R) : R.actions || [];
+      const row = el("div", { className: "act" + (mineRow ? "" : " claude") }, el("div", { className: "row", style: "padding:0" }, el("button", { textContent: a.t.toFixed(2) + " s", onclick: () => H.setT(a.t) }), el("b", { textContent: (a.kind === "auto" ? "▶ " : "◆ ") + (a.name || "") }), el("span", { className: "dim", textContent: mineRow ? "me" : "Claude" })));
+      if (mineRow) {
+        const f = el("div", { className: "row", style: "padding:2px 0 0" });
+        if (a.kind === "pose") f.append(el("label", {}, "blend ", numIn(a.win || 0.5, (v) => { a.win = clamp(v, 0.05, 20); changed(); }, 44), " s"), el("label", {}, "hold ", numIn(a.hold || 0, (v) => { a.hold = clamp(v, 0, 60); changed(); }, 44), " s"));
+        else { const lp = el("input", { type: "checkbox", checked: !!a.loop, onchange: () => { a.loop = lp.checked; if (a.loop && !a.span) a.span = 8; changed(); } }); f.append(el("label", {}, "speed ", numIn(a.speed || 1, (v) => { a.speed = clamp(v, 0.1, 8); changed(); }, 44), "x"), el("label", {}, lp, "loop"), a.loop ? el("label", {}, "for ", numIn(a.span || 8, (v) => { a.span = clamp(v, 0.5, 120); changed(); }, 48), " s") : el("span", { className: "dim", textContent: ((a.dur || 1) / (a.speed || 1)).toFixed(1) + " s long" })); }
+        f.append(el("button", { textContent: "x", title: "remove", onclick: () => { list.splice(list.indexOf(a), 1); changed(); } })); row.append(f);
+      }
+      return row;
+    };
+    const cl = R.actions && !R.own ? R.actions : [], my = myActions(R);
+    for (const a of cl) E.c4.append(mk(a, false)); for (const a of my) E.c4.append(mk(a, true));
+    if (!cl.length && !my.length) E.c4.append(el("div", { className: "dim", style: "padding:8px 10px", textContent: "Nothing asked of this rig yet. Edit the working pose and hit it at a time, or place a pose or auto from the catalog." }));
+    if (my.length) E.c4.append(el("div", { className: "row" }, el("button", { textContent: "clear all mine on this rig", onclick: () => { if (R.own) R.actions = []; else delete M.mine.rigs[R.id]; changed(); } })));
+  }
+  let pl_ = 0;
+  function previewLoop() { cancelAnimationFrame(pl_); const f = () => { if (!E.preview) return; drawEntity(); pl_ = requestAnimationFrame(f); }; pl_ = requestAnimationFrame(f); }
+  function drawEntity() {
+    const cv_ = E.cv; if (!cv_ || cv_.offsetParent === null) return; const r = cv_.getBoundingClientRect(), d = devicePixelRatio || 1;
+    if (cv_.width !== Math.round(r.width * d) || cv_.height !== Math.round(r.height * d)) { cv_.width = Math.round(r.width * d); cv_.height = Math.round(r.height * d); }
+    const c = cv_.getContext("2d"); c.setTransform(d, 0, 0, d, 0, 0); c.fillStyle = "#0b0e14"; c.fillRect(0, 0, r.width, r.height);
+    const rig = rigNow(); if (!rig) return;
+    const eff = poseAt(rig, S.t), pv = E.preview ? previewPose(rig) : null;
+    if (pv) E.W = pv; else if (!E.dirty) E.W = (eff || fallbackPose(rig)).map((p) => p.slice());
+    const W = E.W || fallbackPose(rig), base = poseAt(rig, S.t, false);
+    const gy = Math.max(0, W[0][1] - 1.0); E.cam.pivot = [W[0][0], gy + 0.9, W[0][2]];
+    withCam(c, E.cam, r.width, r.height, () => {
+      const [px, , pz] = E.cam.pivot, n = 3;
+      for (let i = -n * 2; i <= n * 2; i++) { const o = i * 0.5; line3([px + o, gy, pz - n], [px + o, gy, pz + n], "#1a212d", 1); line3([px - n, gy, pz + o], [px + n, gy, pz + o], "#1a212d", 1); }
+      line3([px - n, gy, pz], [px + n, gy, pz], "#e06c6c", 1, .5); line3([px, gy, pz - n], [px, gy, pz + n], "#6c9ee0", 1, .5);
+      text3([px + n, gy, pz], "x", "#e06c6c", 4, 4); text3([px, gy, pz + n], gy > 0 ? "z (audience), grid at " + gy.toFixed(1) + " m" : "z (audience)", "#6c9ee0", 4, 12);
+      if (base && E.dirty) for (const [a, b] of rig.bones) line3(base[a], base[b], "#7b8494", 2, .55);          // the rig's own pose, as a reference while editing
+      for (const [a, b] of rig.bones) line3([W[a][0], gy, W[a][2]], [W[b][0], gy, W[b][2]], "#000", 3, .35);
+      const col = rig.color || "#fff"; for (const [a, b] of rig.bones) line3(W[a], W[b], col, 4);
+      W.forEach((p, j) => { const s = dot(p, j === 2 ? 8 : 5, E.sel === j ? "#fff" : col); if (s) { if (E.sel === j) { g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.arc(s[0], s[1], 11, 0, 7); g.stroke(); } g.font = "10px system-ui"; g.fillStyle = "#9aa4b5"; g.fillText(rig.joints[j], s[0] + 8, s[1] + 3); } });
+    });
+    c.fillStyle = "#8b93a3"; c.font = "11px system-ui"; c.fillText(`${rig.label || rig.id}  ·  t = ${S.t.toFixed(2)} s  ·  drag a joint to pose it, drag the background to turn, wheel zooms`, 8, r.height - 8);
+    if (!E.dirty && !eff && !pv) { c.fillStyle = "#e8c547"; c.fillText("not on stage at this time (showing its nearest pose)", 8, 16); }
+    E.xyz.forEach((inp, k) => { if (document.activeElement !== inp && E.sel != null && W[E.sel]) inp.value = r3(W[E.sel][k]); });
+  }
+  function wireEntityCanvas() {
+    const cv_ = E.cv, rect = () => cv_.getBoundingClientRect();
+    cv_.addEventListener("pointerdown", (e) => {
+      const r = rect(), px = e.clientX - r.left, py = e.clientY - r.top; cv_.setPointerCapture(e.pointerId); const rig = rigNow(); if (!rig || !E.W) return;
+      const c = cv_.getContext("2d"); let hit = null;
+      withCam(c, E.cam, r.width, r.height, () => { let bd = 14; E.W.forEach((p, j) => { const d = near(px, py, p, bd); if (d != null && d < bd) { bd = d; hit = j; } }); });
+      if (hit != null) { E.sel = hit; E.preview = null; E.drag = { kind: "joint", j: hit, start: E.W.map((p) => p.slice()), grab: E.W[hit].slice() }; refreshEntity(); }
+      else E.drag = { kind: "orbit", x: px, y: py, yaw: E.cam.yaw, pitch: E.cam.pitch };
+      H.draw();
+    });
+    cv_.addEventListener("pointermove", (e) => {
+      const d = E.drag; if (!d) return; const r = rect(), px = e.clientX - r.left, py = e.clientY - r.top, rig = rigNow();
+      if (d.kind === "orbit") { E.cam.yaw = d.yaw - (px - d.x) * 0.008; E.cam.pitch = clamp(d.pitch + (py - d.y) * 0.006, -0.1, 1.54); }
+      else if (d.j !== 0) { withCam(cv_.getContext("2d"), E.cam, r.width, r.height, () => { const T = hitPlane(ray(px, py), d.grab, e.shiftKey ? [0, 1, 0] : M.C.f); if (T) { E.W = moveJoint(rig, d.start, d.j, T); E.dirty = true; } }); }
+      H.draw();
+    });
+    const end = () => { if (E.drag && E.drag.kind === "joint") refreshEntity(); E.drag = null; };
+    cv_.addEventListener("pointerup", end); cv_.addEventListener("pointercancel", end);
+    cv_.addEventListener("wheel", (e) => { e.preventDefault(); E.cam.dist = clamp(E.cam.dist * Math.exp(e.deltaY * 0.0015), 1, 15); H.draw(); }, { passive: false });
+    cv_.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+  function catalogChanged() { refreshEntity(); }
+
   // ---- what goes into an entry, and what an entry brings back -----------------------------------------------------------------------------------
   const camOut = () => ({ yaw: r3(M.cam.yaw), pitch: r3(M.cam.pitch), dist: r3(M.cam.dist), pivot: M.cam.pivot.map(r3) });
   function entryExtras() { return mineCount() ? { pose: { rigs: JSON.parse(JSON.stringify(M.mine.rigs)), own: JSON.parse(JSON.stringify(M.mine.own)) }, concept: { fixtures: JSON.parse(JSON.stringify(M.mine.fixtures)) }, cam: camOut() } : { cam: camOut() }; }
   function loadFromEntry(e) {
-    if (e.pose || e.concept) { M.mine = { rigs: (e.pose && e.pose.rigs) || {}, own: (e.pose && e.pose.own) || [], fixtures: (e.concept && e.concept.fixtures) || [] }; saveMine(); }
+    if (e.pose || e.concept) { M.mine = { rigs: (e.pose && e.pose.rigs) || {}, own: (e.pose && e.pose.own) || [], fixtures: (e.concept && e.concept.fixtures) || [] }; migrate(M.mine); saveMine(); }
     if (e.cam) Object.assign(M.cam, e.cam); H.marks(); H.right(); H.draw();
   }
   function keyMarks() {                           // diamonds on the time bar: the selected rig's and fixture's keys of mine
-    const out = []; const rig = M.rigSel && rigById(M.rigSel); if (rig) for (const k of (rig.own ? rig.keys : (M.mine.rigs[rig.id] || { keys: [] }).keys)) out.push({ t: k.t, label: "◆ " + (rig.label || rig.id) });
+    const out = []; const rig = M.rigSel && rigById(M.rigSel); if (rig) for (const k of myActions(rig)) out.push({ t: k.t, label: (k.kind === "auto" ? "▶ " : "◆ ") + (k.name || "") + " " + (rig.label || rig.id) });
     const f = M.fixSel && allFix().find((x) => x.id === M.fixSel); if (f && f.own) for (const k of f.keys) out.push({ t: k.t, label: "◇ " + (f.label || f.id) });
     return out;
   }
-  function reset() { M.sel = null; M.rigSel = null; M.fixSel = null; S.hiddenRig = new Set(); S.hiddenFix = new Set(); loadMine(); fitCam(); }
+  function reset() { E.W = null; E.dirty = false; E.rig = null; E.preview = null; M.sel = null; M.rigSel = null; M.fixSel = null; S.hiddenRig = new Set(); S.hiddenFix = new Set(); loadMine(); fitCam(); }
   function init(helpers) { H = helpers; }
   let H = null;
-  return { init, M, draw, down, move, up, wheel, panel, fitCam, preset, entryExtras, loadFromEntry, keyMarks, reset, rayPoint, mkcam, proj, g3, V, mineCount, saveMine, loadMine, poseAt, fixAt, allRigs, allFix };
+  return { openEntity, mountEntity, drawEntity, catalogChanged, refreshEntity, init, M, draw, down, move, up, wheel, panel, fitCam, preset, entryExtras, loadFromEntry, keyMarks, reset, rayPoint, mkcam, proj, g3, V, mineCount, saveMine, loadMine, poseAt, fixAt, allRigs, allFix };
 })();
