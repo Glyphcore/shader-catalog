@@ -98,6 +98,7 @@ async function loadPitch(id, keep) {
   const r = await api("GET", "/api/pitches/" + id);
   const first = !keep || !S.pitch || S.pitch.id !== id;
   S.pitch = r.pitch; S.thread = r.thread;
+  if (r.pitch.view && r.pitch.view.kind === "moves") { location.replace("moves.html#pitch=" + id); return; }
   if (first) { S.t = r.pitch.timeline.t0; S.hidden = new Set(r.pitch.layers.filter((l) => l.visible === false).map((l) => l.id)); S.mode3d = r.pitch.view.kind === "3d"; P3.reset(); P3.refreshEntity(); fit(); S.playing = false; $("play").textContent = "play"; sync3d(); }
   buildMarks(); renderRight(); renderQueue(); draw();
 }
